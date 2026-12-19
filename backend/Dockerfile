@@ -1,5 +1,7 @@
 # --- Build ---
-FROM eclipse-temurin:21-jdk AS build
+# Läuft immer auf der Plattform des Build-Rechners (schnell, keine Emulation);
+# der Bytecode ist plattformunabhängig.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle ./gradle

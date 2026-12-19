@@ -1,41 +1,38 @@
 # 2. Server auf der Synology betreiben (Dockhand)
 
 Der Server besteht aus zwei Containern: **PostgreSQL** (Datenbank) und **familienkalender-api**.
-Das API-Image wird auf deinem PC gebaut und als Datei auf die Synology übertragen. Es liegt in keiner
-öffentlichen Registry.
+Das API-Image baut GitHub Actions bei jedem Push auf `main` und lädt es als
+`satiety83/familienkalender-api` zu Docker Hub hoch, für Intel/AMD und ARM. Dockhand lädt es von dort.
 
-## Schritt 1: Prozessor der Synology prüfen
+## Schritt 1: Automatischen Image-Build einrichten (einmalig)
 
-DSM → **Systemsteuerung → Infocenter → Allgemein → CPU**.
-- Intel/AMD (z. B. DS920+, DS923+, DS224+): `amd64`, das ist der Standard
-- ARM (z. B. DS223j, DS124, Realtek): `arm64`
+1. **Docker-Hub-Token anlegen:** <https://app.docker.com/settings/personal-access-tokens> →
+   **Generate new token**, Beschreibung `GitHub familienkalender`, Berechtigung **Read & Write**.
+   Den Token kopieren.
+2. **Token in GitHub hinterlegen**, im Projektordner:
 
-## Schritt 2: Image auf dem PC bauen
+   ```powershell
+   gh secret set DOCKERHUB_TOKEN --repo satiety83/familienkalender
+   ```
 
-Im Projektordner (Docker Desktop muss laufen):
+   Den Token einfügen, wenn danach gefragt wird. Er landet verschlüsselt in GitHub, nicht im Code.
+3. **Ersten Build starten:**
 
-```powershell
-.\deploy\build-image.ps1
-```
+   ```powershell
+   gh workflow run docker.yml --repo satiety83/familienkalender
+   ```
 
-Bei einer ARM-Synology stattdessen `.\deploy\build-image.ps1 -Arch arm64`.
-Ergebnis: `deploy\familienkalender-api.tar`, etwa 120 MB.
+   Fortschritt: <https://github.com/satiety83/familienkalender/actions>. Nach ein paar Minuten liegt das Image
+   unter <https://hub.docker.com/r/satiety83/familienkalender-api>.
 
-## Schritt 3: Image auf die Synology laden
+Ab dann baut jeder Push, der den Ordner `backend/` ändert, ein neues Image.
+Ein Tag wie `v0.2.0` erzeugt zusätzlich die Image-Version `0.2.0`.
 
-Variante über die Oberfläche:
-1. Die `.tar` in einen freigegebenen Ordner kopieren (z. B. `\\synology\docker\`)
-2. DSM → **Container Manager → Image → Hinzufügen → Aus Datei hinzufügen** → Datei wählen
+> Ohne GitHub geht es auch: `.\deploy\build-image.ps1` baut das Image lokal als `.tar`-Datei. Diese lädst du in
+> DSM → **Container Manager → Image → Hinzufügen → Aus Datei hinzufügen** und setzt in Dockhand
+> `API_IMAGE=familienkalender-api:latest`.
 
-Variante per SSH:
-
-```bash
-sudo docker load -i /volume1/docker/familienkalender-api.tar
-```
-
-Dockhand nutzt dieselbe Docker-Installation und sieht das Image danach unter dem Namen `familienkalender-api:latest`.
-
-## Schritt 4: Stack in Dockhand anlegen
+## Schritt 2: Stack in Dockhand anlegen
 
 1. Dockhand → **Stacks → Neuer Stack**, Name `familienkalender`
 2. Inhalt von `deploy/docker-compose.yml` einfügen
@@ -47,6 +44,7 @@ Dockhand nutzt dieselbe Docker-Installation und sieht das Image danach unter dem
 | `FAMILY_TOKEN` | Zugangsschlüssel für die App, mindestens 16 Zeichen |
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | aus Anleitung 1 |
 | `API_PORT` | Port auf der Synology, Standard `8095` |
+| `API_IMAGE` | optional, Standard `satiety83/familienkalender-api:latest` |
 
 Einen Zugangsschlüssel erzeugst du z. B. so:
 
@@ -58,7 +56,7 @@ Einen Zugangsschlüssel erzeugst du z. B. so:
    `Familienkalender 0.1.0 startet auf Port 8080 (Microsoft 365: an)`
 5. Test im Browser im Heimnetz: `http://<IP der Synology>:8095/api/health` liefert `{"ok":"true"}`
 
-## Schritt 5: Erreichbar von unterwegs (Reverse Proxy + HTTPS)
+## Schritt 3: Erreichbar von unterwegs (Reverse Proxy + HTTPS)
 
 1. **DNS:** Eine Subdomain, z. B. `kalender.deine-domain.de`, muss auf deine öffentliche IP zeigen
    (A-Record oder CNAME auf deine Synology-DDNS-Adresse).
@@ -89,6 +87,5 @@ Termine von Personen mit Microsoft-365-Konto liegen zusätzlich in Outlook.
 
 ## Update auf eine neue Version
 
-1. Auf dem PC `.\deploy\build-image.ps1` ausführen
-2. Die `.tar` wie in Schritt 3 laden
-3. In Dockhand den Stack neu bereitstellen (Redeploy). Die Datenbank bleibt erhalten.
+1. Änderungen auf GitHub pushen. Der Workflow baut das neue Image (etwa 3–5 Minuten).
+2. In Dockhand beim Stack **Pull** bzw. **Redeploy mit neuem Image** wählen. Die Datenbank bleibt erhalten.

@@ -27,6 +27,9 @@ mit beidseitigem Abgleich zu Microsoft 365 / Outlook.
 
 ## Einrichtung
 
+Das Server-Image wird von GitHub Actions gebaut und liegt als
+[`satiety83/familienkalender-api`](https://hub.docker.com/r/satiety83/familienkalender-api) auf Docker Hub.
+
 1. [Microsoft 365 anbinden](docs/01-entra-app-registrierung.md)
 2. [Server auf der Synology (Dockhand)](docs/02-synology-dockhand.md)
 3. [App installieren](docs/03-app-installieren.md)

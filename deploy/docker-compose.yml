@@ -1,6 +1,6 @@
 # Stack für die Synology (Dockhand).
-# Das Image familienkalender-api:latest wird auf dem PC gebaut und auf die Synology übertragen
-# (siehe docs/02-synology-dockhand.md). Es wird nicht aus dem Internet geladen.
+# Das Server-Image baut GitHub Actions bei jedem Push und lädt es zu Docker Hub hoch
+# (siehe docs/02-synology-dockhand.md).
 name: familienkalender
 
 services:
@@ -20,8 +20,7 @@ services:
       retries: 10
 
   api:
-    image: familienkalender-api:latest
-    pull_policy: never
+    image: ${API_IMAGE:-satiety83/familienkalender-api:latest}
     restart: unless-stopped
     depends_on:
       db:
