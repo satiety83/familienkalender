@@ -1,0 +1,49 @@
+package io.github.satiety83.familienkalender
+
+import java.time.ZoneId
+
+data class Config(
+    val port: Int,
+    val dbUrl: String,
+    val dbUser: String,
+    val dbPassword: String,
+    val familyToken: String,
+    val tenantId: String?,
+    val clientId: String?,
+    val clientSecret: String?,
+    /** Zeitzone der Familie, z. B. Europe/Berlin. */
+    val familyZone: ZoneId,
+    /** Zeitzonen-Name, den Microsoft Graph für ganztägige Termine bekommt (Windows-Name). */
+    val graphTimeZone: String,
+    val syncIntervalSeconds: Long,
+    val pastDays: Long,
+    val futureDays: Long,
+) {
+    val graphConfigured: Boolean
+        get() = !tenantId.isNullOrBlank() && !clientId.isNullOrBlank() && !clientSecret.isNullOrBlank()
+
+    companion object {
+        fun fromEnv(env: Map<String, String> = System.getenv()): Config {
+            fun get(key: String) = env[key]?.trim()?.takeIf { it.isNotEmpty() }
+
+            val token = get("FAMILY_TOKEN") ?: error("Umgebungsvariable FAMILY_TOKEN fehlt")
+            require(token.length >= 16) { "FAMILY_TOKEN muss mindestens 16 Zeichen lang sein" }
+
+            return Config(
+                port = get("PORT")?.toInt() ?: 8080,
+                dbUrl = get("DB_URL") ?: "jdbc:postgresql://db:5432/familienkalender",
+                dbUser = get("DB_USER") ?: "familienkalender",
+                dbPassword = get("DB_PASSWORD") ?: error("Umgebungsvariable DB_PASSWORD fehlt"),
+                familyToken = token,
+                tenantId = get("MS_TENANT_ID"),
+                clientId = get("MS_CLIENT_ID"),
+                clientSecret = get("MS_CLIENT_SECRET"),
+                familyZone = ZoneId.of(get("FAMILY_TIMEZONE") ?: "Europe/Berlin"),
+                graphTimeZone = get("GRAPH_TIMEZONE") ?: "W. Europe Standard Time",
+                syncIntervalSeconds = (get("SYNC_INTERVAL_SECONDS")?.toLong() ?: 60).coerceAtLeast(15),
+                pastDays = get("SYNC_PAST_DAYS")?.toLong() ?: 60,
+                futureDays = get("SYNC_FUTURE_DAYS")?.toLong() ?: 400,
+            )
+        }
+    }
+}

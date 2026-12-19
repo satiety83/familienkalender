@@ -1,0 +1,202 @@
+package io.github.satiety83.familienkalender
+
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.UserIdPrincipal
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.bearer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.receive
+import io.ktor.server.request.uri
+import io.ktor.server.response.respond
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
+import org.slf4j.event.Level
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalTime
+import java.time.format.DateTimeParseException
+import java.util.UUID
+
+const val VERSION = "0.1.0"
+
+private val log = LoggerFactory.getLogger("Familienkalender")
+
+fun main() {
+    val cfg = Config.fromEnv()
+    val db = Db(cfg)
+    runBlocking { db.migrate() }
+    val repo = Repo(db)
+    val graph = if (cfg.graphConfigured) GraphClient(cfg) else null
+    val sync = SyncService(repo, graph, cfg)
+
+    log.info("Familienkalender {} startet auf Port {} (Microsoft 365: {})", VERSION, cfg.port, if (graph != null) "an" else "aus")
+    embeddedServer(Netty, port = cfg.port, host = "0.0.0.0") {
+        module(cfg, repo, sync)
+    }.start(wait = true)
+}
+
+fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
+    install(ContentNegotiation) {
+        json(Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            explicitNulls = false
+        })
+    }
+    install(CallLogging) {
+        level = Level.INFO
+        filter { it.request.uri.startsWith("/api") && !it.request.uri.startsWith("/api/revision") }
+    }
+    install(StatusPages) {
+        exception<BadRequest> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorDto(e.message ?: "Ungültige Anfrage")) }
+        exception<NotFound> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorDto(e.message ?: "Nicht gefunden")) }
+        exception<io.ktor.server.plugins.BadRequestException> { call, e ->
+            call.respond(HttpStatusCode.BadRequest, ErrorDto("Ungültige Anfrage: ${e.cause?.message ?: e.message}"))
+        }
+        exception<Throwable> { call, e ->
+            log.error("Fehler bei {}", call.request.uri, e)
+            call.respond(HttpStatusCode.InternalServerError, ErrorDto("Interner Fehler: ${e.message}"))
+        }
+    }
+    install(Authentication) {
+        bearer("family") {
+            realm = "familienkalender"
+            authenticate { cred ->
+                if (MessageDigest.isEqual(cred.token.toByteArray(), cfg.familyToken.toByteArray())) UserIdPrincipal("familie") else null
+            }
+        }
+    }
+
+    sync.start(this)
+
+    routing {
+        get("/api/health") { call.respond(mapOf("ok" to "true")) }
+
+        authenticate("family") {
+            route("/api") {
+                get("/status") {
+                    call.respond(StatusDto(VERSION, cfg.graphConfigured, repo.revision(), repo.syncStatus()))
+                }
+                get("/revision") { call.respond(RevisionDto(repo.revision())) }
+                post("/sync") {
+                    sync.requestSync()
+                    call.respond(HttpStatusCode.Accepted, mapOf("ok" to "true"))
+                }
+
+                // ----- Personen -----
+                get("/persons") { call.respond(repo.listPersons().map { it.toDto() }) }
+                post("/persons") {
+                    val p = call.receive<PersonDto>().validated()
+                    val created = repo.createPerson(p)
+                    sync.requestSync()
+                    call.respond(HttpStatusCode.Created, created.toDto())
+                }
+                put("/persons/{id}") {
+                    val p = call.receive<PersonDto>().validated()
+                    val updated = repo.updatePerson(call.uuidParam(), p)
+                    sync.requestSync()
+                    call.respond(updated.toDto())
+                }
+                delete("/persons/{id}") {
+                    repo.deletePerson(call.uuidParam())
+                    call.respond(HttpStatusCode.NoContent)
+                }
+
+                // ----- Termine -----
+                get("/events") {
+                    val from = call.request.queryParameters["from"]?.toInstantParam("from")
+                        ?: Instant.now().minus(Duration.ofDays(7))
+                    val to = call.request.queryParameters["to"]?.toInstantParam("to")
+                        ?: from.plus(Duration.ofDays(42))
+                    if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groß (max. 400 Tage)")
+                    call.respond(repo.listEvents(from, to).map { it.toDto() })
+                }
+                post("/events") {
+                    val dto = call.receive<EventDto>()
+                    val person = repo.getPerson(dto.personId.toUuid()) ?: throw BadRequest("Person nicht gefunden")
+                    val created = repo.createEvent(person, dto.toInput(cfg))
+                    sync.requestSync()
+                    call.respond(HttpStatusCode.Created, created.toDto())
+                }
+                put("/events/{id}") {
+                    val dto = call.receive<EventDto>()
+                    val person = repo.getPerson(dto.personId.toUuid()) ?: throw BadRequest("Person nicht gefunden")
+                    val updated = repo.updateEvent(call.uuidParam(), person, dto.toInput(cfg))
+                    sync.requestSync()
+                    call.respond(updated.toDto())
+                }
+                delete("/events/{id}") {
+                    repo.deleteEvent(call.uuidParam())
+                    sync.requestSync()
+                    call.respond(HttpStatusCode.NoContent)
+                }
+            }
+        }
+    }
+}
+
+// ---------- Prüfungen ----------
+
+private val colorRegex = Regex("^#[0-9A-Fa-f]{6}$")
+
+private fun PersonDto.validated(): PersonDto {
+    val n = name.trim()
+    if (n.isEmpty() || n.length > 60) throw BadRequest("Name fehlt oder ist zu lang")
+    if (!colorRegex.matches(color)) throw BadRequest("Farbe muss im Format #RRGGBB sein")
+    val mail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+    if (mail != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(mail)) throw BadRequest("E-Mail-Adresse ist ungültig")
+    return copy(name = n, color = color.uppercase(), email = mail)
+}
+
+private fun EventDto.toInput(cfg: Config): EventInput {
+    val t = title.trim()
+    if (t.isEmpty()) throw BadRequest("Titel fehlt")
+    if (t.length > 255) throw BadRequest("Titel ist zu lang")
+    var s = start.toInstantParam("start")
+    var e = end.toInstantParam("end")
+    if (e.isBefore(s)) throw BadRequest("Ende liegt vor dem Beginn")
+    if (allDay) {
+        val zone = cfg.familyZone
+        val startDate = s.atZone(zone).toLocalDate()
+        val endZ = e.atZone(zone)
+        var endDate = if (endZ.toLocalTime() == LocalTime.MIDNIGHT) endZ.toLocalDate() else endZ.toLocalDate().plusDays(1)
+        if (!endDate.isAfter(startDate)) endDate = startDate.plusDays(1)
+        s = startDate.atStartOfDay(zone).toInstant()
+        e = endDate.atStartOfDay(zone).toInstant()
+    }
+    return EventInput(
+        title = t,
+        location = location?.trim()?.takeIf { it.isNotEmpty() },
+        notes = notes?.trim()?.takeIf { it.isNotEmpty() },
+        start = s,
+        end = e,
+        allDay = allDay,
+    )
+}
+
+private fun String.toUuid(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw BadRequest("Ungültige ID") }
+
+private fun ApplicationCall.uuidParam(): UUID = (parameters["id"] ?: throw BadRequest("ID fehlt")).toUuid()
+
+private fun String.toInstantParam(name: String): Instant = try {
+    Instant.parse(this)
+} catch (_: DateTimeParseException) {
+    throw BadRequest("$name ist kein gültiger Zeitpunkt (ISO-8601 erwartet)")
+}

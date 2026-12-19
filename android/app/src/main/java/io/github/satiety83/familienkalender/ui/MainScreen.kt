@@ -1,0 +1,235 @@
+package io.github.satiety83.familienkalender.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.satiety83.familienkalender.FamilyViewModel
+import io.github.satiety83.familienkalender.UiState
+import io.github.satiety83.familienkalender.ViewMode
+import io.github.satiety83.familienkalender.data.Event
+import java.time.DayOfWeek
+import java.time.LocalDate
+
+@Composable
+fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
+    val s = vm.ui
+    val mode = s.mode ?: if (isTablet) ViewMode.WEEK else ViewMode.AGENDA
+    var editing by remember { mutableStateOf<Event?>(null) }
+
+    fun newEvent(day: LocalDate, personId: String? = null) {
+        val pid = personId ?: s.visiblePersons.firstOrNull()?.id ?: s.persons.firstOrNull()?.id ?: return
+        editing = newEventDraft(day, pid)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (isTablet) TabletHeader(s, mode, vm, onAdd = { newEvent(s.selectedDate) }, onSettings = onSettings)
+        else PhoneHeader(s, mode, vm, onSettings = onSettings)
+
+        if (s.persons.size > 1) PersonFilter(s, vm)
+        if (s.loading && s.events.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+        s.error?.let { ErrorBanner(it, onRetry = vm::refresh, onClose = vm::clearError) }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (s.persons.isEmpty() && !s.loading) {
+                EmptyHint(onSettings)
+            } else {
+                when (mode) {
+                    ViewMode.WEEK -> WeekView(
+                        s,
+                        onDayHeaderClick = { vm.setDate(it); vm.setMode(ViewMode.DAY) },
+                        onEmptyClick = { newEvent(it) },
+                        onEventClick = { editing = it },
+                    )
+                    ViewMode.DAY -> DayView(
+                        s,
+                        columnsPerPerson = isTablet,
+                        onEmptyClick = { d, pid -> newEvent(d, pid) },
+                        onEventClick = { editing = it },
+                    )
+                    ViewMode.AGENDA -> AgendaView(
+                        s,
+                        onDayClick = { newEvent(it) },
+                        onEventClick = { editing = it },
+                    )
+                }
+            }
+            if (!isTablet && s.persons.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = { newEvent(s.selectedDate) },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+                ) { Text("+", fontSize = 30.sp) }
+            }
+        }
+    }
+
+    editing?.let { ev ->
+        EventEditorDialog(
+            event = ev,
+            persons = s.persons,
+            busy = s.busy,
+            onDismiss = { editing = null },
+            onSave = { vm.saveEvent(it) { editing = null } },
+            onDelete = { id -> vm.deleteEvent(id) { editing = null } },
+        )
+    }
+}
+
+@Composable
+private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd: () -> Unit, onSettings: () -> Unit) {
+    val now by rememberNow()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(now.format(timeFmt), fontSize = 52.sp, fontWeight = FontWeight.Light)
+        Spacer(Modifier.width(16.dp))
+        Column {
+            Text(now.toLocalDate().format(dayLongFmt), style = MaterialTheme.typography.titleLarge)
+            Text(
+                rangeLabel(s.selectedDate, mode),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        NavButtons(vm)
+        Spacer(Modifier.width(16.dp))
+        ModeChips(mode, vm)
+        Spacer(Modifier.width(16.dp))
+        Button(onClick = onAdd, enabled = s.persons.isNotEmpty()) { Text("+ Termin") }
+        TextButton(onClick = onSettings) { Text("⚙", fontSize = 26.sp) }
+    }
+}
+
+@Composable
+private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSettings: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    s.selectedDate.format(dayLongFmt),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    rangeLabel(s.selectedDate, mode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = onSettings) { Text("⚙", fontSize = 24.sp) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NavButtons(vm)
+            Spacer(Modifier.weight(1f))
+            ModeChips(mode, vm, phone = true)
+        }
+    }
+}
+
+@Composable
+private fun NavButtons(vm: FamilyViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { vm.shift(false) }) { Text("‹", fontSize = 26.sp) }
+        OutlinedButton(onClick = { vm.setDate(LocalDate.now()) }) { Text("Heute") }
+        TextButton(onClick = { vm.shift(true) }) { Text("›", fontSize = 26.sp) }
+    }
+}
+
+@Composable
+private fun ModeChips(mode: ViewMode, vm: FamilyViewModel, phone: Boolean = false) {
+    val modes = if (phone) listOf(ViewMode.AGENDA to "Liste", ViewMode.DAY to "Tag")
+    else listOf(ViewMode.WEEK to "Woche", ViewMode.DAY to "Tag", ViewMode.AGENDA to "Liste")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((m, label) in modes) {
+            FilterChip(selected = mode == m, onClick = { vm.setMode(m) }, label = { Text(label) })
+        }
+    }
+}
+
+private fun rangeLabel(date: LocalDate, mode: ViewMode): String = when (mode) {
+    ViewMode.WEEK -> {
+        val start = date.with(DayOfWeek.MONDAY)
+        "KW ${weekNumber(start)} · ${start.format(monthFmt)}"
+    }
+    ViewMode.DAY -> "KW ${weekNumber(date)} · ${date.format(dateFmt)}"
+    ViewMode.AGENDA -> "ab ${date.format(dateFmt)}"
+}
+
+@Composable
+private fun PersonFilter(s: UiState, vm: FamilyViewModel) {
+    LazyRow(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(s.persons, key = { it.id ?: it.name }) { p ->
+            FilterChip(
+                selected = p.id !in s.hiddenPersons,
+                onClick = { p.id?.let(vm::togglePerson) },
+                label = { Text(p.name) },
+                leadingIcon = { PersonDot(p.color.toColor()) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String, onRetry: () -> Unit, onClose: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⚠ $message", color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRetry) { Text("Erneut versuchen") }
+        TextButton(onClick = onClose) { Text("✕") }
+    }
+}
+
+@Composable
+private fun EmptyHint(onSettings: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Willkommen!", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Lege zuerst die Familienmitglieder an.",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+        Button(onClick = onSettings) { Text("Personen anlegen") }
+    }
+}

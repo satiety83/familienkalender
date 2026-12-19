@@ -1,0 +1,237 @@
+package io.github.satiety83.familienkalender
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.satiety83.familienkalender.data.ApiClient
+import io.github.satiety83.familienkalender.data.Event
+import io.github.satiety83.familienkalender.data.Person
+import io.github.satiety83.familienkalender.data.SettingsStore
+import io.github.satiety83.familienkalender.data.Status
+import io.github.satiety83.familienkalender.data.userMessage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
+
+enum class ViewMode { WEEK, DAY, AGENDA }
+
+data class UiState(
+    val configured: Boolean = false,
+    val serverUrl: String = "",
+    val persons: List<Person> = emptyList(),
+    val events: List<Event> = emptyList(),
+    val selectedDate: LocalDate = LocalDate.now(),
+    val mode: ViewMode? = null,
+    val hiddenPersons: Set<String> = emptySet(),
+    val loading: Boolean = false,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val status: Status? = null,
+    val keepScreenOn: Boolean? = null,
+    val immersive: Boolean = false,
+) {
+    val visibleEvents: List<Event> get() = events.filter { it.personId !in hiddenPersons }
+    val visiblePersons: List<Person> get() = persons.filter { it.id !in hiddenPersons }
+    val personById: Map<String, Person> get() = persons.associateBy { it.id ?: "" }
+}
+
+class FamilyViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = SettingsStore(app)
+    private val zone: ZoneId get() = ZoneId.systemDefault()
+
+    var ui by mutableStateOf(
+        UiState(
+            configured = store.configured,
+            serverUrl = store.serverUrl,
+            hiddenPersons = store.hiddenPersons,
+            mode = store.viewMode?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() },
+            keepScreenOn = store.keepScreenOn,
+            immersive = store.immersive,
+        )
+    )
+        private set
+
+    private var api: ApiClient? = if (store.configured) ApiClient(store.serverUrl, store.token) else null
+    private var revision = -1L
+    private var loadedRange: Pair<LocalDate, LocalDate>? = null
+    private val loadMutex = Mutex()
+    private var lastToday = LocalDate.now()
+
+    /** Läuft, solange die App sichtbar ist: prüft alle 15 s, ob sich etwas geändert hat. */
+    suspend fun pollLoop() {
+        load()
+        while (true) {
+            delay(15_000)
+            rollOverDay()
+            val a = api ?: continue
+            try {
+                if (a.revision() != revision) load()
+                else if (ui.error != null) ui = ui.copy(error = null)
+            } catch (e: Exception) {
+                ui = ui.copy(error = e.userMessage())
+            }
+        }
+    }
+
+    /** Nach Mitternacht springt die Wandanzeige auf den neuen Tag. */
+    private fun rollOverDay() {
+        val today = LocalDate.now()
+        if (today != lastToday) {
+            if (ui.selectedDate == lastToday) setDate(today)
+            lastToday = today
+        }
+    }
+
+    private fun rangeFor(date: LocalDate): Pair<LocalDate, LocalDate> {
+        val weekStart = date.with(DayOfWeek.MONDAY)
+        return weekStart.minusDays(7) to weekStart.plusDays(42)
+    }
+
+    fun refresh() {
+        viewModelScope.launch { load() }
+    }
+
+    private suspend fun load() = loadMutex.withLock {
+        val a = api ?: return@withLock
+        ui = ui.copy(loading = true)
+        try {
+            val rev = a.revision()
+            val (from, to) = rangeFor(ui.selectedDate)
+            val persons = a.persons()
+            val events = a.events(from.atStartOfDay(zone).toInstant(), to.atStartOfDay(zone).toInstant())
+            revision = rev
+            loadedRange = from to to
+            ui = ui.copy(persons = persons, events = events, loading = false, error = null)
+        } catch (e: Exception) {
+            ui = ui.copy(loading = false, error = e.userMessage())
+        }
+    }
+
+    // ---------- Navigation ----------
+
+    fun setDate(date: LocalDate) {
+        ui = ui.copy(selectedDate = date)
+        val r = loadedRange
+        val (needFrom, needTo) = date.with(DayOfWeek.MONDAY) to date.with(DayOfWeek.MONDAY).plusDays(35)
+        if (r == null || needFrom.isBefore(r.first) || needTo.isAfter(r.second)) refresh()
+    }
+
+    fun shift(forward: Boolean) {
+        val d = ui.selectedDate
+        val step = when (ui.mode) {
+            ViewMode.WEEK -> 7L
+            ViewMode.AGENDA -> 7L
+            else -> 1L
+        }
+        setDate(if (forward) d.plusDays(step) else d.minusDays(step))
+    }
+
+    fun setMode(mode: ViewMode) {
+        store.viewMode = mode.name
+        ui = ui.copy(mode = mode)
+    }
+
+    fun togglePerson(id: String) {
+        val hidden = ui.hiddenPersons.toMutableSet()
+        if (!hidden.add(id)) hidden.remove(id)
+        store.hiddenPersons = hidden
+        ui = ui.copy(hiddenPersons = hidden)
+    }
+
+    fun clearError() {
+        ui = ui.copy(error = null)
+    }
+
+    // ---------- Termine & Personen ----------
+
+    private fun action(block: suspend (ApiClient) -> Unit, onSuccess: () -> Unit = {}) {
+        val a = api ?: return
+        viewModelScope.launch {
+            ui = ui.copy(busy = true)
+            try {
+                block(a)
+                ui = ui.copy(busy = false)
+                onSuccess()
+                load()
+            } catch (e: Exception) {
+                ui = ui.copy(busy = false, error = e.userMessage())
+            }
+        }
+    }
+
+    fun saveEvent(e: Event, onDone: () -> Unit) =
+        action({ if (e.id == null) it.createEvent(e) else it.updateEvent(e) }, onDone)
+
+    fun deleteEvent(id: String, onDone: () -> Unit) = action({ it.deleteEvent(id) }, onDone)
+
+    fun savePerson(p: Person, onDone: () -> Unit) =
+        action({ if (p.id == null) it.createPerson(p) else it.updatePerson(p) }, { onDone(); loadStatus() })
+
+    fun deletePerson(id: String, onDone: () -> Unit) = action({ it.deletePerson(id) }, { onDone(); loadStatus() })
+
+    fun syncNow() = action({ it.sync() }, {
+        viewModelScope.launch {
+            delay(4000)
+            loadStatus()
+            load()
+        }
+    })
+
+    fun loadStatus() {
+        val a = api ?: return
+        viewModelScope.launch {
+            try {
+                ui = ui.copy(status = a.status())
+            } catch (e: Exception) {
+                ui = ui.copy(error = e.userMessage())
+            }
+        }
+    }
+
+    // ---------- Einstellungen ----------
+
+    /** Prüft die Verbindung und speichert sie bei Erfolg. Liefert null oder eine Fehlermeldung. */
+    fun connect(url: String, token: String, onResult: (String?) -> Unit) {
+        var u = url.trim().trimEnd('/')
+        if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+        val t = token.trim()
+        if (u.isEmpty() || t.isEmpty()) {
+            onResult("Bitte Adresse und Zugangsschlüssel eingeben")
+            return
+        }
+        viewModelScope.launch {
+            ui = ui.copy(busy = true)
+            try {
+                val client = ApiClient(u, t)
+                val status = client.status()
+                store.serverUrl = u
+                store.token = t
+                api = client
+                revision = -1
+                ui = ui.copy(configured = true, serverUrl = u, status = status, busy = false, error = null)
+                onResult(null)
+                load()
+            } catch (e: Exception) {
+                ui = ui.copy(busy = false)
+                onResult(e.userMessage())
+            }
+        }
+    }
+
+    fun setKeepScreenOn(v: Boolean) {
+        store.keepScreenOn = v
+        ui = ui.copy(keepScreenOn = v)
+    }
+
+    fun setImmersive(v: Boolean) {
+        store.immersive = v
+        ui = ui.copy(immersive = v)
+    }
+}

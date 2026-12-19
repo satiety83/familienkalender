@@ -1,0 +1,138 @@
+package io.github.satiety83.familienkalender
+
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.util.UUID
+
+// ---------- API (JSON) ----------
+
+@Serializable
+data class PersonDto(
+    val id: String? = null,
+    val name: String,
+    val color: String,
+    /** Microsoft-365-Adresse. Leer = Termine dieser Person bleiben nur in der App. */
+    val email: String? = null,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class EventDto(
+    val id: String? = null,
+    val personId: String,
+    val title: String,
+    /** ISO-8601-Zeitpunkt, z. B. 2026-12-19T09:00:00Z */
+    val start: String,
+    /** ISO-8601-Zeitpunkt (exklusiv). Bei ganztägigen Terminen Mitternacht des Folgetags. */
+    val end: String,
+    val allDay: Boolean = false,
+    val location: String? = null,
+    val notes: String? = null,
+    val recurring: Boolean = false,
+    val syncState: String? = null,
+)
+
+@Serializable
+data class RevisionDto(val revision: Long)
+
+@Serializable
+data class PersonSyncStatusDto(
+    val personId: String,
+    val name: String,
+    val email: String? = null,
+    val lastSync: String? = null,
+    val lastError: String? = null,
+    val pending: Int = 0,
+)
+
+@Serializable
+data class StatusDto(
+    val version: String,
+    val graphConfigured: Boolean,
+    val revision: Long,
+    val persons: List<PersonSyncStatusDto>,
+)
+
+@Serializable
+data class ErrorDto(val error: String)
+
+// ---------- intern ----------
+
+object SyncStates {
+    const val LOCAL = "LOCAL"
+    const val SYNCED = "SYNCED"
+    const val PENDING_CREATE = "PENDING_CREATE"
+    const val PENDING_UPDATE = "PENDING_UPDATE"
+    const val PENDING_DELETE = "PENDING_DELETE"
+}
+
+data class PersonRow(
+    val id: UUID,
+    val name: String,
+    val color: String,
+    val email: String?,
+    val sortOrder: Int,
+) {
+    fun toDto() = PersonDto(id.toString(), name, color, email, sortOrder)
+}
+
+data class EventRow(
+    val id: UUID,
+    val personId: UUID,
+    val title: String,
+    val location: String?,
+    val notes: String?,
+    val start: Instant,
+    val end: Instant,
+    val allDay: Boolean,
+    val graphId: String?,
+    val changeKey: String?,
+    val recurring: Boolean,
+    val syncState: String,
+    val bodyDirty: Boolean,
+    val rev: Long,
+) {
+    fun toDto() = EventDto(
+        id = id.toString(),
+        personId = personId.toString(),
+        title = title,
+        start = start.toString(),
+        end = end.toString(),
+        allDay = allDay,
+        location = location,
+        notes = notes,
+        recurring = recurring,
+        syncState = syncState,
+    )
+}
+
+/** Geprüfte Eingabe für einen Termin. */
+data class EventInput(
+    val title: String,
+    val location: String?,
+    val notes: String?,
+    val start: Instant,
+    val end: Instant,
+    val allDay: Boolean,
+)
+
+/** Ein Termin, wie er aus Microsoft Graph kommt. */
+data class GraphEvent(
+    val id: String,
+    val changeKey: String?,
+    val title: String,
+    val location: String?,
+    val notes: String?,
+    val start: Instant,
+    val end: Instant,
+    val allDay: Boolean,
+    val recurring: Boolean,
+)
+
+data class SyncStateRow(
+    val deltaLink: String?,
+    val fullSyncAt: Instant?,
+)
+
+class BadRequest(message: String) : RuntimeException(message)
+class NotFound(message: String) : RuntimeException(message)

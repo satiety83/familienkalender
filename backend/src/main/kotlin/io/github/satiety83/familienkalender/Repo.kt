@@ -1,0 +1,243 @@
+package io.github.satiety83.familienkalender
+
+import io.github.satiety83.familienkalender.SyncStates.LOCAL
+import io.github.satiety83.familienkalender.SyncStates.PENDING_CREATE
+import io.github.satiety83.familienkalender.SyncStates.PENDING_DELETE
+import io.github.satiety83.familienkalender.SyncStates.PENDING_UPDATE
+import io.github.satiety83.familienkalender.SyncStates.SYNCED
+import java.sql.Connection
+import java.time.Instant
+import java.util.UUID
+
+class Repo(private val db: Db) {
+
+    // ---------- Revision ----------
+
+    suspend fun revision(): Long = db.tx { c ->
+        c.query("SELECT last_value, is_called FROM rev_seq") { if (it.getBoolean(2)) it.getLong(1) else 0L }.first()
+    }
+
+    // ---------- Personen ----------
+
+    suspend fun listPersons(): List<PersonRow> = db.tx { c ->
+        c.query("SELECT * FROM persons ORDER BY sort_order, name") { it.toPerson() }
+    }
+
+    suspend fun getPerson(id: UUID): PersonRow? = db.tx { c ->
+        c.query("SELECT * FROM persons WHERE id = ?", id) { it.toPerson() }.firstOrNull()
+    }
+
+    suspend fun createPerson(p: PersonDto): PersonRow = db.tx { c ->
+        val id = UUID.randomUUID()
+        c.exec(
+            "INSERT INTO persons (id, name, color, email, sort_order, rev) VALUES (?, ?, ?, ?, ?, ?)",
+            id, p.name, p.color, p.email, p.sortOrder, c.nextRev(),
+        )
+        PersonRow(id, p.name, p.color, p.email, p.sortOrder)
+    }
+
+    /** Ändert eine Person. Ändert sich die Microsoft-Adresse, wird die Kalender-Verknüpfung neu aufgebaut. */
+    suspend fun updatePerson(id: UUID, p: PersonDto): PersonRow = db.tx { c ->
+        val old = c.query("SELECT * FROM persons WHERE id = ? FOR UPDATE", id) { it.toPerson() }.firstOrNull()
+            ?: throw NotFound("Person nicht gefunden")
+        c.exec(
+            "UPDATE persons SET name = ?, color = ?, email = ?, sort_order = ?, rev = ? WHERE id = ?",
+            p.name, p.color, p.email, p.sortOrder, c.nextRev(), id,
+        )
+        if (!old.email.equals(p.email, ignoreCase = true)) {
+            // Kopien aus dem alten Outlook-Kalender entfernen, eigene Termine in den neuen Kalender übernehmen.
+            c.exec(
+                "DELETE FROM events WHERE person_id = ? AND (sync_state IN (?, ?) OR (deleted AND graph_id IS NOT NULL))",
+                id, SYNCED, PENDING_DELETE,
+            )
+            c.exec(
+                "UPDATE events SET graph_id = NULL, change_key = NULL, body_dirty = FALSE, sync_state = ?, rev = ? WHERE person_id = ?",
+                if (p.email != null) PENDING_CREATE else LOCAL, c.nextRev(), id,
+            )
+            c.exec("DELETE FROM sync_state WHERE person_id = ?", id)
+        }
+        PersonRow(id, p.name, p.color, p.email, p.sortOrder)
+    }
+
+    /** Löscht die Person und ihre Termine in der App. Termine in Outlook bleiben unberührt. */
+    suspend fun deletePerson(id: UUID) = db.tx { c ->
+        if (c.exec("DELETE FROM persons WHERE id = ?", id) == 0) throw NotFound("Person nicht gefunden")
+        c.nextRev()
+    }
+
+    // ---------- Termine ----------
+
+    suspend fun listEvents(from: Instant, to: Instant): List<EventRow> = db.tx { c ->
+        c.query(
+            "SELECT * FROM events WHERE NOT deleted AND start_at < ? AND end_at >= ? ORDER BY all_day DESC, start_at, title",
+            to, from,
+        ) { it.toEvent() }
+    }
+
+    suspend fun getEvent(id: UUID): EventRow? = db.tx { c -> c.event(id) }
+
+    private fun Connection.event(id: UUID): EventRow? =
+        query("SELECT * FROM events WHERE id = ? AND NOT deleted", id) { it.toEvent() }.firstOrNull()
+
+    private fun Connection.insertEvent(personId: UUID, e: EventInput, state: String): EventRow {
+        val id = UUID.randomUUID()
+        exec(
+            """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, sync_state, rev)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            id, personId, e.title, e.location, e.notes, e.start, e.end, e.allDay, state, nextRev(),
+        )
+        return event(id)!!
+    }
+
+    suspend fun createEvent(person: PersonRow, e: EventInput): EventRow = db.tx { c ->
+        c.insertEvent(person.id, e, if (person.email != null) PENDING_CREATE else LOCAL)
+    }
+
+    suspend fun updateEvent(id: UUID, person: PersonRow, e: EventInput): EventRow = db.tx { c ->
+        val old = c.query("SELECT * FROM events WHERE id = ? AND NOT deleted FOR UPDATE", id) { it.toEvent() }.firstOrNull()
+            ?: throw NotFound("Termin nicht gefunden")
+
+        if (old.personId != person.id) {
+            // Termin wandert in den Kalender einer anderen Person: alten löschen, neuen anlegen.
+            c.markDeleted(old)
+            return@tx c.insertEvent(person.id, e, if (person.email != null) PENDING_CREATE else LOCAL)
+        }
+
+        val newState = when (old.syncState) {
+            SYNCED, PENDING_UPDATE -> PENDING_UPDATE
+            else -> old.syncState
+        }
+        val bodyDirty = old.bodyDirty || (old.notes ?: "") != (e.notes ?: "")
+        c.exec(
+            """UPDATE events SET title = ?, location = ?, notes = ?, start_at = ?, end_at = ?, all_day = ?,
+               sync_state = ?, body_dirty = ?, rev = ? WHERE id = ?""",
+            e.title, e.location, e.notes, e.start, e.end, e.allDay, newState, bodyDirty, c.nextRev(), id,
+        )
+        c.event(id)!!
+    }
+
+    suspend fun deleteEvent(id: UUID) = db.tx { c ->
+        val old = c.query("SELECT * FROM events WHERE id = ? AND NOT deleted FOR UPDATE", id) { it.toEvent() }.firstOrNull()
+            ?: throw NotFound("Termin nicht gefunden")
+        c.markDeleted(old)
+    }
+
+    private fun Connection.markDeleted(e: EventRow) {
+        if (e.graphId != null) {
+            exec("UPDATE events SET deleted = TRUE, sync_state = ?, rev = ? WHERE id = ?", PENDING_DELETE, nextRev(), e.id)
+        } else {
+            exec("DELETE FROM events WHERE id = ?", e.id)
+            nextRev()
+        }
+    }
+
+    // ---------- Abgleich ----------
+
+    suspend fun pendingEvents(personId: UUID): List<EventRow> = db.tx { c ->
+        c.query(
+            "SELECT * FROM events WHERE person_id = ? AND sync_state IN (?, ?, ?) ORDER BY rev",
+            personId, PENDING_CREATE, PENDING_UPDATE, PENDING_DELETE,
+        ) { it.toEvent() }
+    }
+
+    /**
+     * Markiert einen Termin als abgeglichen. Wurde er inzwischen wieder geändert (andere rev),
+     * bleibt er ausstehend, merkt sich aber die Outlook-ID.
+     */
+    suspend fun markSynced(id: UUID, graphId: String, changeKey: String?, expectedRev: Long) = db.tx { c ->
+        val n = c.exec(
+            "UPDATE events SET graph_id = ?, change_key = ?, sync_state = ?, body_dirty = FALSE, rev = ? WHERE id = ? AND rev = ? AND NOT deleted",
+            graphId, changeKey, SYNCED, c.nextRev(), id, expectedRev,
+        )
+        if (n == 0) {
+            c.exec(
+                """UPDATE events SET graph_id = ?, change_key = ?,
+                   sync_state = CASE WHEN sync_state = ? THEN ? ELSE sync_state END WHERE id = ?""",
+                graphId, changeKey, PENDING_CREATE, PENDING_UPDATE, id,
+            )
+        }
+    }
+
+    suspend fun hardDelete(id: UUID) = db.tx { c ->
+        if (c.exec("DELETE FROM events WHERE id = ?", id) > 0) c.nextRev()
+    }
+
+    suspend fun upsertFromGraph(personId: UUID, g: GraphEvent) = db.tx { c ->
+        val existing = c.query("SELECT * FROM events WHERE person_id = ? AND graph_id = ?", personId, g.id) { it.toEvent() }
+            .firstOrNull()
+        when {
+            existing == null -> c.exec(
+                """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, graph_id,
+                   change_key, is_recurring, sync_state, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                UUID.randomUUID(), personId, g.title, g.location, g.notes, g.start, g.end, g.allDay, g.id,
+                g.changeKey, g.recurring, SYNCED, c.nextRev(),
+            )
+            // Lokale Änderungen haben Vorrang, bis sie hochgeladen sind.
+            existing.syncState != SYNCED -> Unit
+            existing.changeKey == null || existing.changeKey != g.changeKey || existing.differsFrom(g) -> c.exec(
+                """UPDATE events SET title = ?, location = ?, notes = ?, start_at = ?, end_at = ?, all_day = ?,
+                   change_key = ?, is_recurring = ?, rev = ? WHERE id = ?""",
+                g.title, g.location, g.notes, g.start, g.end, g.allDay, g.changeKey, g.recurring, c.nextRev(), existing.id,
+            )
+        }
+    }
+
+    private fun EventRow.differsFrom(g: GraphEvent) =
+        title != g.title || location != g.location || notes != g.notes || start != g.start || end != g.end || allDay != g.allDay
+
+    suspend fun deleteSyncedByGraphIds(personId: UUID, graphIds: Collection<String>) {
+        if (graphIds.isEmpty()) return
+        db.tx { c ->
+            var n = 0
+            for (gid in graphIds) {
+                n += c.exec("DELETE FROM events WHERE person_id = ? AND graph_id = ? AND sync_state = ?", personId, gid, SYNCED)
+            }
+            if (n > 0) c.nextRev()
+        }
+    }
+
+    suspend fun syncedGraphIds(personId: UUID): Set<String> = db.tx { c ->
+        c.query("SELECT graph_id FROM events WHERE person_id = ? AND sync_state = ? AND graph_id IS NOT NULL", personId, SYNCED) {
+            it.getString(1)
+        }.toSet()
+    }
+
+    suspend fun getSyncState(personId: UUID): SyncStateRow? = db.tx { c ->
+        c.query("SELECT * FROM sync_state WHERE person_id = ?", personId) { it.toSyncState() }.firstOrNull()
+    }
+
+    suspend fun saveDelta(personId: UUID, deltaLink: String?, fullSyncAt: Instant?) = db.tx { c ->
+        c.exec(
+            """INSERT INTO sync_state (person_id, delta_link, full_sync_at) VALUES (?, ?, ?)
+               ON CONFLICT (person_id) DO UPDATE SET delta_link = EXCLUDED.delta_link, full_sync_at = EXCLUDED.full_sync_at""",
+            personId, deltaLink, fullSyncAt,
+        )
+    }
+
+    suspend fun setSyncResult(personId: UUID, error: String?) = db.tx { c ->
+        c.exec(
+            """INSERT INTO sync_state (person_id, last_sync, last_error) VALUES (?, now(), ?)
+               ON CONFLICT (person_id) DO UPDATE SET last_sync = now(), last_error = EXCLUDED.last_error""",
+            personId, error,
+        )
+    }
+
+    suspend fun syncStatus(): List<PersonSyncStatusDto> = db.tx { c ->
+        c.query(
+            """SELECT p.id, p.name, p.email, s.last_sync, s.last_error,
+                      (SELECT count(*) FROM events e WHERE e.person_id = p.id AND e.sync_state IN (?, ?, ?)) AS pending
+               FROM persons p LEFT JOIN sync_state s ON s.person_id = p.id
+               ORDER BY p.sort_order, p.name""",
+            PENDING_CREATE, PENDING_UPDATE, PENDING_DELETE,
+        ) {
+            PersonSyncStatusDto(
+                personId = it.getString("id"),
+                name = it.getString("name"),
+                email = it.getString("email"),
+                lastSync = it.getObject("last_sync", java.time.OffsetDateTime::class.java)?.toInstant()?.toString(),
+                lastError = it.getString("last_error"),
+                pending = it.getInt("pending"),
+            )
+        }
+    }
+}

@@ -1,0 +1,45 @@
+# Stack für die Synology (Dockhand).
+# Das Image familienkalender-api:latest wird auf dem PC gebaut und auf die Synology übertragen
+# (siehe docs/02-synology-dockhand.md). Es wird nicht aus dem Internet geladen.
+name: familienkalender
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: familienkalender
+      POSTGRES_USER: familienkalender
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD fehlt}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U familienkalender -d familienkalender"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: familienkalender-api:latest
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/familienkalender
+      DB_USER: familienkalender
+      DB_PASSWORD: ${DB_PASSWORD}
+      FAMILY_TOKEN: ${FAMILY_TOKEN:?FAMILY_TOKEN fehlt}
+      MS_TENANT_ID: ${MS_TENANT_ID:-}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      FAMILY_TIMEZONE: ${FAMILY_TIMEZONE:-Europe/Berlin}
+      GRAPH_TIMEZONE: ${GRAPH_TIMEZONE:-W. Europe Standard Time}
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-60}
+      TZ: ${FAMILY_TIMEZONE:-Europe/Berlin}
+    ports:
+      - "${API_PORT:-8095}:8080"
+
+volumes:
+  pgdata:
