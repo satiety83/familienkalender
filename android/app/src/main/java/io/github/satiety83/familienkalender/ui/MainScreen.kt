@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,7 +60,7 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         s.error?.let { ErrorBanner(it, onRetry = vm::refresh, onClose = vm::clearError) }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (s.persons.isEmpty() && !s.loading) {
+            if (s.persons.isEmpty() && !s.loading && s.error == null) {
                 EmptyHint(onSettings)
             } else {
                 when (mode) {
@@ -125,6 +126,9 @@ private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd:
         Spacer(Modifier.width(16.dp))
         ModeChips(mode, vm)
         Spacer(Modifier.width(16.dp))
+        val context = LocalContext.current
+        OutlinedButton(onClick = { openChoosy(context) }) { Text("🍽 Essen") }
+        Spacer(Modifier.width(8.dp))
         Button(onClick = onAdd, enabled = s.persons.isNotEmpty()) { Text("+ Termin") }
         TextButton(onClick = onSettings) { Text("⚙", fontSize = 26.sp) }
     }
@@ -146,6 +150,8 @@ private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSetti
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val context = LocalContext.current
+            TextButton(onClick = { openChoosy(context) }) { Text("🍽", fontSize = 22.sp) }
             TextButton(onClick = onSettings) { Text("⚙", fontSize = 24.sp) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -49,12 +49,16 @@ Der Server läuft dann auf `http://localhost:8095`. Im Android-Emulator erreichs
 - Tablet: Wochenansicht, Tagesansicht mit einer Spalte pro Person, Liste, große Uhr, Wandmodus
 - Handy: Liste und Tagesansicht
 
+## Essen: Choosy
+
+Essensplan, Rezepte und Einkaufsliste bleiben in [Choosy](https://choosy.de). Choosy hat keine
+Schnittstelle. Der Knopf **🍽 Essen** öffnet die Choosy-App direkt, bei fehlender App den Play Store.
+
 ## Nächste Etappen
 
-2. Listen und Einkaufsliste (optional mit Microsoft To Do)
+2. Allgemeine Listen (z. B. Drogerie, Baumarkt, Urlaub), keine Lebensmittel
 3. Aufgaben, Routinen und Punkte mit Belohnungen
-4. Essensplan mit Rezepten, Übergabe an die Einkaufsliste
-5. Bilderrahmen-Modus (z. B. Fotos aus OneDrive)
+4. Bilderrahmen-Modus (z. B. Fotos aus OneDrive)
 
 ## API
 

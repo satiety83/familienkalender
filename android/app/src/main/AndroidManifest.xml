@@ -3,6 +3,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Damit die App prüfen kann, ob Choosy installiert ist (Android 11+). -->
+    <queries>
+        <package android:name="de.choosy.app" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

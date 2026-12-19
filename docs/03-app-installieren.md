@@ -35,9 +35,12 @@ Spätere Updates installierst du genauso. Die Einstellungen bleiben erhalten.
 
 - **Bildschirm anlassen** ist auf dem Tablet automatisch an (⚙ → Anzeige).
 - **Vollbild** blendet die Statusleiste aus.
-- **App fixieren**, damit niemand versehentlich die App verlässt:
+- **Choosy installieren**, damit der Knopf **🍽 Essen** den Essensplan direkt öffnet.
+  Mit der Zurück-Taste geht es von Choosy zum Kalender zurück.
+- **App fixieren** (optional), damit niemand versehentlich die App verlässt:
   Android-Einstellungen → Sicherheit → **App-Fixierung** aktivieren. Danach in der Übersicht der zuletzt
   benutzten Apps auf das App-Symbol tippen → **Fixieren**.
+  Achtung: Solange die App fixiert ist, lässt sich Choosy nicht öffnen. Ihr müsst euch also für eines entscheiden.
 - Das Tablet dauerhaft am Ladegerät betreiben. Viele Tablets haben unter Akku eine Option wie
   „Akku schützen“ oder „Laden bis 85 %“. Die sollte für den Dauerbetrieb an sein.
 - Nach Mitternacht springt die Anzeige von selbst auf den neuen Tag.
@@ -50,6 +53,7 @@ Spätere Updates installierst du genauso. Die Einstellungen bleiben erhalten.
 | Termin bearbeiten/löschen | Termin antippen | Termin antippen |
 | Tag im Detail | Auf den Tageskopf in der Wochenansicht tippen | Umschalter **Tag** |
 | Personen ein/ausblenden | Farbige Chips oben | Farbige Chips oben |
+| Essensplan (Choosy) | **🍽 Essen** | **🍽** oben rechts |
 
 Symbole auf Terminen: **↻** = Teil einer Serie, **⇅** = wird gerade mit Outlook abgeglichen.
 
