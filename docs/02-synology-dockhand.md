@@ -16,11 +16,14 @@ Das API-Image baut GitHub Actions bei jedem Push auf `main` und lädt es als
    ```
 
    Den Token einfügen, wenn danach gefragt wird. Er landet verschlüsselt in GitHub, nicht im Code.
-3. **Ersten Build starten:**
+3. **Docker-Hub-Benutzernamen setzen und ersten Build starten:**
 
    ```powershell
+   gh variable set DOCKERHUB_USERNAME --body satiety83 --repo satiety83/familienkalender
    gh workflow run docker.yml --repo satiety83/familienkalender
    ```
+
+   Solange `DOCKERHUB_USERNAME` fehlt, überspringt GitHub den Build, statt mit Fehler abzubrechen.
 
    Fortschritt: <https://github.com/satiety83/familienkalender/actions>. Nach ein paar Minuten liegt das Image
    unter <https://hub.docker.com/r/satiety83/familienkalender-api>.

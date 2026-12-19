@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   build:
+    # Überspringen, solange Docker Hub nicht eingerichtet ist
+    if: ${{ vars.DOCKERHUB_USERNAME != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
