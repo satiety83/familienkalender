@@ -72,7 +72,9 @@ fun Route.appRoutes(app: AppReleases) {
     get(AppReleases.APK_PATH) {
         val file = app.apkFile.toFile()
         if (app.current == null || !file.isFile) return@get call.respond(HttpStatusCode.NotFound, ErrorDto("Noch keine App-Version verfügbar"))
-        call.response.header(HttpHeaders.CacheControl, "no-cache")
+        // no-transform: Reverse-Proxys/WAFs dürfen die APK nicht unterwegs komprimieren oder umschreiben.
+        // Sonst kommt sie ohne Längenangabe an, und abgebrochene oder veränderte Downloads fallen erst bei der Prüfsumme auf.
+        call.response.header(HttpHeaders.CacheControl, "no-cache, no-transform")
         call.response.header(
             HttpHeaders.ContentDisposition,
             ContentDisposition.Attachment.withParameter(ContentDisposition.Parameters.FileName, "familienkalender-${app.current!!.versionName}.apk").toString(),

@@ -38,7 +38,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.3.0"
+const val VERSION = "0.3.1"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 

@@ -84,21 +84,43 @@ class Updater(context: Context) {
         )
     }
 
-    /** Lädt die APK herunter und prüft die SHA-256-Prüfsumme. */
+    /**
+     * Lädt die APK herunter und prüft Größe und SHA-256-Prüfsumme.
+     * Geht dabei etwas schief (z. B. Verbindung bricht unterwegs ab), wird bis zu dreimal neu geladen.
+     */
     suspend fun download(baseUrl: String, v: AppVersion, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+        var last: IOException? = null
+        repeat(3) { attempt ->
+            try {
+                return@withContext downloadOnce(baseUrl, v, onProgress)
+            } catch (e: IOException) {
+                last = e
+                onProgress(0f)
+                if (attempt < 2) Thread.sleep(1500L * (attempt + 1))
+            }
+        }
+        throw last ?: IOException("Download fehlgeschlagen")
+    }
+
+    private fun downloadOnce(baseUrl: String, v: AppVersion, onProgress: (Float) -> Unit): File {
         val dir = File(app.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "familienkalender-${v.versionCode}.apk")
         val url = if (v.apk.startsWith("http")) v.apk else baseUrl.trimEnd('/') + v.apk
         val digest = MessageDigest.getInstance("SHA-256")
-        http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+        var done = 0L
+        val req = Request.Builder().url(url)
+            // Unkomprimiert laden: Proxys/WAFs komprimieren sonst unterwegs und liefern ohne Längenangabe.
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-cache")
+            .build()
+        http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw ApiException(resp.code, "Download fehlgeschlagen (HTTP ${resp.code})")
             val body = resp.body ?: throw IOException("Leere Antwort")
             val total = body.contentLength().takeIf { it > 0 } ?: v.size
             body.byteStream().use { input ->
                 file.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
-                    var done = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
@@ -110,12 +132,16 @@ class Updater(context: Context) {
                 }
             }
         }
+        if (v.size > 0 && done != v.size) {
+            file.delete()
+            throw IOException("Download unvollständig (${done / 1024} von ${v.size / 1024} KB). Bitte nochmal versuchen.")
+        }
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
         if (!hash.equals(v.sha256, ignoreCase = true)) {
             file.delete()
-            throw IOException("Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht)")
+            throw IOException("Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht, ${done / 1024} KB geladen)")
         }
-        file
+        return file
     }
 
     /** Übergibt die APK an den Paketinstaller. Android zeigt danach die Bestätigung an. */
