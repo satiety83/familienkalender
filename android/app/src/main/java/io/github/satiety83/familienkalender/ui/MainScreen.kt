@@ -58,6 +58,7 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         if (s.persons.size > 1) PersonFilter(s, vm)
         if (s.loading && s.events.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         s.error?.let { ErrorBanner(it, onRetry = vm::refresh, onClose = vm::clearError) }
+        UpdateBanner(s, vm)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (s.persons.isEmpty() && !s.loading && s.error == null) {

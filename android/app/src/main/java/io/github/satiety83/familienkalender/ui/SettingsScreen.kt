@@ -205,6 +205,19 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                 OutlinedButton(onClick = { changeConnection = true }) { Text("Verbindung ändern") }
             }
         }
+
+        Section("App") {
+            Text("Version ${vm.appVersionName}", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Updates kommen vom eigenen Server, nicht aus dem Play Store. Die App prüft alle 6 Stunden.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            UpdateBanner(s, vm)
+            if (s.update == null) {
+                OutlinedButton(onClick = { vm.checkForUpdate(manual = true) }) { Text("Nach Updates suchen") }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 

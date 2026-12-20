@@ -4,6 +4,14 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Versionsnummer: setzt der Release-Workflow aus dem Tag (app-v1.2.3 → 1.2.3 / 10203).
+val appVersionName = providers.gradleProperty("appVersionName").orElse("0.0.0-dev").get()
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
+
+// Release-Signatur: kommt im Workflow aus GitHub Secrets. Ohne sie wird mit dem Debug-Schlüssel signiert
+// (nur für Tests; solche APKs lassen sich nicht als Update über eine echte Version installieren).
+val releaseKeystore = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
+
 android {
     namespace = "io.github.satiety83.familienkalender"
     compileSdk = 37
@@ -12,15 +20,25 @@ android {
         applicationId = "io.github.satiety83.familienkalender"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orElse("familienkalender").get()
+                keyPassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Für den Eigengebrauch reicht die Debug-Signatur; so lässt sich das APK direkt installieren.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

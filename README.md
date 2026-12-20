@@ -22,7 +22,7 @@ mit beidseitigem Abgleich zu Microsoft 365 / Outlook.
 |---|---|
 | `backend/` | Server (Kotlin, Ktor, PostgreSQL), Dockerfile |
 | `android/` | Android-App (Kotlin, Jetpack Compose), Tablet- und Handy-Ansicht |
-| `deploy/` | Stack für Dockhand, Skript zum Bauen des Images |
+| `deploy/` | Stack für Dockhand, Skripte (Image bauen, Signierschlüssel der App) |
 | `docs/` | Anleitungen |
 
 ## Einrichtung
@@ -44,13 +44,15 @@ docker compose up -d --build
 Der Server läuft dann auf `http://localhost:8095`. Im Android-Emulator erreichst du ihn nach
 `adb reverse tcp:8095 tcp:8095` unter `http://127.0.0.1:8095`.
 
-## Stand (Etappe 1)
+## Stand
 
 - Personen mit Farbe, optional mit Microsoft-365-Adresse
 - Termine anlegen, ändern, löschen, ganztägig oder über mehrere Tage
 - Beidseitiger Abgleich mit dem Outlook-Standardkalender jeder Person (Delta-Abfragen)
 - Tablet: Wochenansicht, Tagesansicht mit einer Spalte pro Person, Liste, große Uhr, Wandmodus
 - Handy: Liste und Tagesansicht
+- Updates ohne Play Store: GitHub baut die signierte APK, der Server bietet sie unter `/app/` an,
+  die App aktualisiert sich selbst (siehe [App installieren](docs/03-app-installieren.md))
 
 ## Essen: Choosy
 
@@ -78,3 +80,11 @@ Alle Endpunkte außer `/api/health` brauchen `Authorization: Bearer <FAMILY_TOKE
 | GET | `/api/events?from=…&to=…` | Termine im Zeitraum (ISO-8601) |
 | POST | `/api/events` | Termin anlegen |
 | PUT/DELETE | `/api/events/{id}` | Termin ändern / löschen |
+
+Ohne Zugangsschlüssel (die APK enthält keine Geheimnisse):
+
+| Methode | Pfad | |
+|---|---|---|
+| GET | `/app/` | Download-Seite für die Erstinstallation |
+| GET | `/app/version.json` | Aktuelle App-Version (fragt die App für Updates ab) |
+| GET | `/app/familienkalender.apk` | Die APK |

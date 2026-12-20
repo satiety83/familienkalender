@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updates ohne Play Store: die App installiert neue Versionen vom eigenen Server. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Ab Android 12 ohne Rückfrage, sobald diese App die installierende App ist. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Damit die App prüfen kann, ob Choosy installiert ist (Android 11+). -->
     <queries>
@@ -25,5 +29,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".data.UpdateReceiver"
+            android:exported="false" />
     </application>
 </manifest>

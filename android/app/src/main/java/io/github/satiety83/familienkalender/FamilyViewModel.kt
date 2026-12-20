@@ -11,6 +11,8 @@ import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
 import io.github.satiety83.familienkalender.data.SettingsStore
 import io.github.satiety83.familienkalender.data.Status
+import io.github.satiety83.familienkalender.data.AppVersion
+import io.github.satiety83.familienkalender.data.Updater
 import io.github.satiety83.familienkalender.data.userMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -21,6 +23,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 enum class ViewMode { WEEK, DAY, AGENDA }
+
+/** Wie oft die App im Hintergrund nach Updates fragt. */
+private const val UPDATE_CHECK_MS = 6 * 60 * 60 * 1000L
 
 data class UiState(
     val configured: Boolean = false,
@@ -36,6 +41,12 @@ data class UiState(
     val status: Status? = null,
     val keepScreenOn: Boolean? = null,
     val immersive: Boolean = false,
+    /** Neuere App-Version auf dem Server (null = keine). */
+    val update: AppVersion? = null,
+    /** Download-Fortschritt 0..1, solange ein Update läuft; sonst null. */
+    val updateProgress: Float? = null,
+    /** Hinweis zum Update (Fehler, "aktuell", ...). */
+    val updateMessage: String? = null,
 ) {
     val visibleEvents: List<Event> get() = events.filter { it.personId !in hiddenPersons }
     val visiblePersons: List<Person> get() = persons.filter { it.id !in hiddenPersons }
@@ -64,10 +75,27 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private val loadMutex = Mutex()
     private var lastToday = LocalDate.now()
 
+    private val updater = Updater(app)
+    val appVersionName: String = updater.installedVersionName
+    private var lastUpdateCheck = 0L
+    private var dismissedUpdate = 0L
+
+    init {
+        viewModelScope.launch {
+            Updater.installResult.collect { msg ->
+                if (msg != null) {
+                    ui = ui.copy(updateProgress = null, updateMessage = msg)
+                    Updater.clearInstallResult()
+                }
+            }
+        }
+    }
+
     /** Läuft, solange die App sichtbar ist: prüft alle 15 s, ob sich etwas geändert hat. */
     suspend fun pollLoop() {
         load()
         while (true) {
+            if (System.currentTimeMillis() - lastUpdateCheck > UPDATE_CHECK_MS) checkForUpdate()
             delay(15_000)
             rollOverDay()
             val a = api ?: continue
@@ -221,6 +249,67 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 ui = ui.copy(busy = false)
                 onResult(e.userMessage())
+            }
+        }
+    }
+
+    // ---------- App-Updates ----------
+
+    /** Fragt den Server nach einer neueren App-Version. [manual]: Ergebnis auch melden, wenn alles aktuell ist. */
+    fun checkForUpdate(manual: Boolean = false) {
+        val base = ui.serverUrl.takeIf { ui.configured } ?: return
+        lastUpdateCheck = System.currentTimeMillis()
+        viewModelScope.launch {
+            try {
+                val v = updater.check(base)
+                if (manual && v != null) dismissedUpdate = 0
+                val show = v?.takeIf { it.versionCode != dismissedUpdate }
+                ui = ui.copy(
+                    update = show,
+                    updateMessage = if (manual && v == null) "Die App ist aktuell (Version $appVersionName)" else ui.updateMessage,
+                )
+            } catch (e: Exception) {
+                if (manual) ui = ui.copy(updateMessage = "Update-Prüfung fehlgeschlagen: ${e.userMessage()}")
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        dismissedUpdate = ui.update?.versionCode ?: 0
+        ui = ui.copy(update = null)
+    }
+
+    fun clearUpdateMessage() {
+        ui = ui.copy(updateMessage = null)
+    }
+
+    /** Lädt das Update und startet die Installation. */
+    fun installUpdate() {
+        val v = ui.update ?: return
+        if (ui.updateProgress != null) return
+        if (!updater.canInstall()) {
+            ui = ui.copy(
+                updateMessage = "Bitte bei „Familienkalender“ die Option „Aus dieser Quelle zulassen“ einschalten, " +
+                    "zurückkehren und erneut auf „Installieren“ tippen."
+            )
+            updater.openInstallPermissionSettings()
+            return
+        }
+        viewModelScope.launch {
+            ui = ui.copy(updateProgress = 0f, updateMessage = null)
+            try {
+                var shown = 0f
+                val file = updater.download(ui.serverUrl, v) { p ->
+                    // Fortschritt kommt aus dem Download-Thread: gedrosselt auf dem Hauptthread anzeigen.
+                    if (p - shown >= 0.02f || p >= 1f) {
+                        shown = p
+                        viewModelScope.launch { ui = ui.copy(updateProgress = p) }
+                    }
+                }
+                updater.install(file)
+                // Der Paketinstaller meldet sich über den UpdateReceiver; bei Erfolg startet Android die App neu.
+            } catch (e: Exception) {
+                ui = ui.copy(updateProgress = null, updateMessage = "Update fehlgeschlagen: ${e.userMessage()}")
             }
         }
     }

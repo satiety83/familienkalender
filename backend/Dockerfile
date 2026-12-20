@@ -11,7 +11,8 @@ RUN ./gradlew --no-daemon installDist
 
 # --- Laufzeit ---
 FROM eclipse-temurin:21-jre
-RUN useradd --system --no-create-home familie
+RUN useradd --system --no-create-home familie \
+    && mkdir -p /data/app && chown familie /data/app
 WORKDIR /app
 COPY --from=build /src/build/install/familienkalender-api /app
 USER familie

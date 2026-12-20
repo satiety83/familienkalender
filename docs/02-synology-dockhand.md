@@ -48,6 +48,7 @@ Ein Tag wie `v0.2.0` erzeugt zusätzlich die Image-Version `0.2.0`.
 | `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | aus Anleitung 1 |
 | `API_PORT` | Port auf der Synology, Standard `8095` |
 | `API_IMAGE` | optional, Standard `satiety83/familienkalender-api:latest` |
+| `APP_RELEASE_CHECK_MINUTES` | optional: wie oft der Server nach neuen App-Versionen auf GitHub schaut, Standard `30` |
 
 Einen Zugangsschlüssel erzeugst du z. B. so:
 
@@ -92,3 +93,6 @@ Termine von Personen mit Microsoft-365-Konto liegen zusätzlich in Outlook.
 
 1. Änderungen auf GitHub pushen. Der Workflow baut das neue Image (etwa 3–5 Minuten).
 2. In Dockhand beim Stack **Pull** bzw. **Redeploy mit neuem Image** wählen. Die Datenbank bleibt erhalten.
+
+Neue **App**-Versionen brauchen keinen Redeploy: Der Server holt sie selbst von GitHub
+(siehe `03-app-installieren.md`) und speichert sie im Volume `appdata`.

@@ -34,7 +34,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.1.0"
+const val VERSION = "0.2.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -45,14 +45,15 @@ fun main() {
     val repo = Repo(db)
     val graph = if (cfg.graphConfigured) GraphClient(cfg) else null
     val sync = SyncService(repo, graph, cfg)
+    val app = AppReleases(cfg.appDir, cfg.appReleaseRepo, Duration.ofMinutes(cfg.appReleaseCheckMinutes))
 
     log.info("Familienkalender {} startet auf Port {} (Microsoft 365: {})", VERSION, cfg.port, if (graph != null) "an" else "aus")
     embeddedServer(Netty, port = cfg.port, host = "0.0.0.0") {
-        module(cfg, repo, sync)
+        module(cfg, repo, sync, app)
     }.start(wait = true)
 }
 
-fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
+fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppReleases) {
     install(ContentNegotiation) {
         json(Json {
             ignoreUnknownKeys = true
@@ -62,13 +63,13 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
     }
     install(CallLogging) {
         level = Level.INFO
-        filter { it.request.uri.startsWith("/api") && !it.request.uri.startsWith("/api/revision") }
+        filter { (it.request.uri.startsWith("/api") && !it.request.uri.startsWith("/api/revision")) || it.request.uri.startsWith("/app/familienkalender.apk") }
     }
     install(StatusPages) {
-        exception<BadRequest> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorDto(e.message ?: "Ungültige Anfrage")) }
+        exception<BadRequest> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorDto(e.message ?: "UngÃ¼ltige Anfrage")) }
         exception<NotFound> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorDto(e.message ?: "Nicht gefunden")) }
         exception<io.ktor.server.plugins.BadRequestException> { call, e ->
-            call.respond(HttpStatusCode.BadRequest, ErrorDto("Ungültige Anfrage: ${e.cause?.message ?: e.message}"))
+            call.respond(HttpStatusCode.BadRequest, ErrorDto("UngÃ¼ltige Anfrage: ${e.cause?.message ?: e.message}"))
         }
         exception<Throwable> { call, e ->
             log.error("Fehler bei {}", call.request.uri, e)
@@ -85,9 +86,11 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
     }
 
     sync.start(this)
+    app.start(this)
 
     routing {
         get("/api/health") { call.respond(mapOf("ok" to "true")) }
+        appRoutes(app)
 
         authenticate("family") {
             route("/api") {
@@ -125,7 +128,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
                         ?: Instant.now().minus(Duration.ofDays(7))
                     val to = call.request.queryParameters["to"]?.toInstantParam("to")
                         ?: from.plus(Duration.ofDays(42))
-                    if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groß (max. 400 Tage)")
+                    if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groÃŸ (max. 400 Tage)")
                     call.respond(repo.listEvents(from, to).map { it.toDto() })
                 }
                 post("/events") {
@@ -152,7 +155,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService) {
     }
 }
 
-// ---------- Prüfungen ----------
+// ---------- PrÃ¼fungen ----------
 
 private val colorRegex = Regex("^#[0-9A-Fa-f]{6}$")
 
@@ -161,7 +164,7 @@ private fun PersonDto.validated(): PersonDto {
     if (n.isEmpty() || n.length > 60) throw BadRequest("Name fehlt oder ist zu lang")
     if (!colorRegex.matches(color)) throw BadRequest("Farbe muss im Format #RRGGBB sein")
     val mail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-    if (mail != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(mail)) throw BadRequest("E-Mail-Adresse ist ungültig")
+    if (mail != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(mail)) throw BadRequest("E-Mail-Adresse ist ungÃ¼ltig")
     return copy(name = n, color = color.uppercase(), email = mail)
 }
 
@@ -191,12 +194,12 @@ private fun EventDto.toInput(cfg: Config): EventInput {
     )
 }
 
-private fun String.toUuid(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw BadRequest("Ungültige ID") }
+private fun String.toUuid(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw BadRequest("UngÃ¼ltige ID") }
 
 private fun ApplicationCall.uuidParam(): UUID = (parameters["id"] ?: throw BadRequest("ID fehlt")).toUuid()
 
 private fun String.toInstantParam(name: String): Instant = try {
     Instant.parse(this)
 } catch (_: DateTimeParseException) {
-    throw BadRequest("$name ist kein gültiger Zeitpunkt (ISO-8601 erwartet)")
+    throw BadRequest("$name ist kein gÃ¼ltiger Zeitpunkt (ISO-8601 erwartet)")
 }

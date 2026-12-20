@@ -1,5 +1,6 @@
 package io.github.satiety83.familienkalender
 
+import java.nio.file.Path
 import java.time.ZoneId
 
 data class Config(
@@ -18,6 +19,11 @@ data class Config(
     val syncIntervalSeconds: Long,
     val pastDays: Long,
     val futureDays: Long,
+    /** Ordner für die gespiegelte App (APK + version.json). */
+    val appDir: Path,
+    /** GitHub-Repository mit den App-Releases, z. B. satiety83/familienkalender. Leer = aus. */
+    val appReleaseRepo: String?,
+    val appReleaseCheckMinutes: Long,
 ) {
     val graphConfigured: Boolean
         get() = !tenantId.isNullOrBlank() && !clientId.isNullOrBlank() && !clientSecret.isNullOrBlank()
@@ -43,6 +49,9 @@ data class Config(
                 syncIntervalSeconds = (get("SYNC_INTERVAL_SECONDS")?.toLong() ?: 60).coerceAtLeast(15),
                 pastDays = get("SYNC_PAST_DAYS")?.toLong() ?: 60,
                 futureDays = get("SYNC_FUTURE_DAYS")?.toLong() ?: 400,
+                appDir = Path.of(get("APP_DIR") ?: "/data/app"),
+                appReleaseRepo = if (env.containsKey("APP_RELEASE_REPO")) get("APP_RELEASE_REPO") else "satiety83/familienkalender",
+                appReleaseCheckMinutes = (get("APP_RELEASE_CHECK_MINUTES")?.toLong() ?: 30).coerceAtLeast(5),
             )
         }
     }

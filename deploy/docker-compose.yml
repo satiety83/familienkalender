@@ -36,9 +36,14 @@ services:
       FAMILY_TIMEZONE: ${FAMILY_TIMEZONE:-Europe/Berlin}
       GRAPH_TIMEZONE: ${GRAPH_TIMEZONE:-W. Europe Standard Time}
       SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-60}
+      APP_RELEASE_CHECK_MINUTES: ${APP_RELEASE_CHECK_MINUTES:-30}
       TZ: ${FAMILY_TIMEZONE:-Europe/Berlin}
+    volumes:
+      # App-Updates (APK), holt der Server selbst von GitHub
+      - appdata:/data/app
     ports:
       - "${API_PORT:-8095}:8080"
 
 volumes:
   pgdata:
+  appdata:
