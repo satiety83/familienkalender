@@ -33,7 +33,7 @@ data class Config(
             fun get(key: String) = env[key]?.trim()?.takeIf { it.isNotEmpty() }
 
             val token = get("FAMILY_TOKEN") ?: error("Umgebungsvariable FAMILY_TOKEN fehlt")
-            require(token.length >= 16) { "FAMILY_TOKEN muss mindestens 16 Zeichen lang sein" }
+            // Kurze Codes sind erlaubt; vor Durchprobieren schützt LoginGuard.
 
             return Config(
                 port = get("PORT")?.toInt() ?: 8080,

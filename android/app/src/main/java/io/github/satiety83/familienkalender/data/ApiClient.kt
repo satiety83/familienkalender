@@ -75,6 +75,7 @@ class ApiClient(baseUrl: String, private val token: String) {
 fun Throwable.userMessage(): String = when (this) {
     is ApiException -> when (code) {
         401 -> "Der Familien-Code stimmt nicht"
+        429 -> "Zu viele falsche Versuche. Bitte 15 Minuten warten."
         404 -> message ?: "Nicht gefunden"
         else -> message ?: "Serverfehler ($code)"
     }

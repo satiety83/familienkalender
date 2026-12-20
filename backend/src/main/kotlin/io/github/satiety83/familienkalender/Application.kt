@@ -1,9 +1,12 @@
 package io.github.satiety83.familienkalender
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
@@ -16,6 +19,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.request.uri
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -76,12 +80,30 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
             call.respond(HttpStatusCode.InternalServerError, ErrorDto("Interner Fehler: ${e.message}"))
         }
     }
+    val guard = LoginGuard()
     install(Authentication) {
         bearer("family") {
             realm = "familienkalender"
             authenticate { cred ->
-                if (MessageDigest.isEqual(cred.token.toByteArray(), cfg.familyToken.toByteArray())) UserIdPrincipal("familie") else null
+                val client = guard.clientOf(this)
+                if (MessageDigest.isEqual(cred.token.toByteArray(), cfg.familyToken.toByteArray())) {
+                    guard.success(client)
+                    UserIdPrincipal("familie")
+                } else {
+                    guard.failure(client)
+                    null
+                }
             }
+        }
+    }
+    // Gesperrte Adressen bekommen 429, bevor der Code überhaupt geprüft wird.
+    intercept(ApplicationCallPipeline.Plugins) {
+        if (!call.request.uri.startsWith("/api/") || call.request.uri.startsWith("/api/health")) return@intercept
+        val wait = guard.blockedSeconds(guard.clientOf(call))
+        if (wait > 0) {
+            call.response.header(HttpHeaders.RetryAfter, wait.toString())
+            call.respond(HttpStatusCode.TooManyRequests, ErrorDto("Zu viele falsche Familien-Codes. Bitte ${(wait + 59) / 60} Minuten warten."))
+            finish()
         }
     }
 
