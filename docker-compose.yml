@@ -36,7 +36,7 @@ services:
       FAMILY_TIMEZONE: ${FAMILY_TIMEZONE:-Europe/Berlin}
       GRAPH_TIMEZONE: ${GRAPH_TIMEZONE:-W. Europe Standard Time}
       SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-60}
-      APP_RELEASE_CHECK_MINUTES: ${APP_RELEASE_CHECK_MINUTES:-30}
+      APP_RELEASE_CHECK_MINUTES: ${APP_RELEASE_CHECK_MINUTES:-5}
       TZ: ${FAMILY_TIMEZONE:-Europe/Berlin}
     volumes:
       # App-Updates (APK), holt der Server selbst von GitHub

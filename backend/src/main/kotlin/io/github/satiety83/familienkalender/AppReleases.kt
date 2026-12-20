@@ -6,6 +6,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -49,6 +51,7 @@ class AppReleases(private val dir: Path, private val repo: String?, private val 
         const val APK_PATH = "/app/$APK_NAME"
         private const val VERSION_NAME = "version.json"
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
+        private const val MIN_CHECK_GAP_MS = 20_000L
     }
 
     private val log = LoggerFactory.getLogger(AppReleases::class.java)
@@ -73,15 +76,40 @@ class AppReleases(private val dir: Path, private val repo: String?, private val 
             log.info("APP_RELEASE_REPO ist leer: App-Updates werden nicht von GitHub geholt.")
             return
         }
+        this.scope = scope
         scope.launch {
-            delay(5000)
             while (isActive) {
-                try {
-                    refresh()
-                } catch (e: Exception) {
-                    log.warn("App-Update von GitHub fehlgeschlagen: {}", e.message)
-                }
+                checkNow()
                 delay(checkInterval.toMillis())
+            }
+        }
+    }
+
+    private var scope: CoroutineScope? = null
+    private val checkLock = Mutex()
+    @Volatile
+    private var lastCheck = 0L
+
+    /**
+     * Fragt GitHub sofort im Hintergrund, höchstens alle [MIN_CHECK_GAP_MS]. Wird bei jedem Aufruf von
+     * /app/ und /app/version.json angestoßen, damit ein neues Release ohne Wartezeit bereitsteht.
+     */
+    fun requestCheck() {
+        if (repo.isNullOrBlank()) return
+        if (System.currentTimeMillis() - lastCheck < MIN_CHECK_GAP_MS) return
+        scope?.launch { checkNow() }
+    }
+
+    /** Prüft jetzt und wartet auf das Ergebnis (wenn gerade schon geprüft wird, auf diese Prüfung). */
+    suspend fun checkNow() {
+        if (repo.isNullOrBlank()) return
+        checkLock.withLock {
+            if (System.currentTimeMillis() - lastCheck < MIN_CHECK_GAP_MS) return
+            lastCheck = System.currentTimeMillis()
+            try {
+                refresh()
+            } catch (e: Exception) {
+                log.warn("App-Update von GitHub fehlgeschlagen: {}", e.message)
             }
         }
     }
@@ -113,7 +141,7 @@ class AppReleases(private val dir: Path, private val repo: String?, private val 
             r.str("tag_name")?.startsWith("app-v") == true &&
                 r["draft"]?.jsonPrimitive?.booleanOrNull != true &&
                 r["prerelease"]?.jsonPrimitive?.booleanOrNull != true
-        } ?: return
+        } ?: return log.info("Kein App-Release (app-v…) auf GitHub gefunden")
 
         val assets = release["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
         fun assetUrl(name: String) = assets.firstOrNull { it.str("name") == name }?.str("browser_download_url")
@@ -146,4 +174,9 @@ class AppReleases(private val dir: Path, private val repo: String?, private val 
     }
 
     private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.takeIf { it.isString }?.content
+}
+
+/** Für Aufrufe aus Anfragen: höchstens 30 Sekunden warten, danach läuft die Prüfung im Hintergrund weiter. */
+suspend fun AppReleases.checkNowBounded() {
+    kotlinx.coroutines.withTimeoutOrNull(30_000) { checkNow() } ?: requestCheck()
 }

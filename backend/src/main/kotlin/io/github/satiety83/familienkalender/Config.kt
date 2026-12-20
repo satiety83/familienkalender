@@ -51,7 +51,7 @@ data class Config(
                 futureDays = get("SYNC_FUTURE_DAYS")?.toLong() ?: 400,
                 appDir = Path.of(get("APP_DIR") ?: "/data/app"),
                 appReleaseRepo = if (env.containsKey("APP_RELEASE_REPO")) get("APP_RELEASE_REPO") else "satiety83/familienkalender",
-                appReleaseCheckMinutes = (get("APP_RELEASE_CHECK_MINUTES")?.toLong() ?: 30).coerceAtLeast(5),
+                appReleaseCheckMinutes = (get("APP_RELEASE_CHECK_MINUTES")?.toLong() ?: 5).coerceAtLeast(1),
             )
         }
     }

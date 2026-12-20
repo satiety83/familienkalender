@@ -22,6 +22,7 @@ fun Route.appRoutes(app: AppReleases) {
     get("/app") { call.respondRedirect("/app/") }
 
     get("/app/") {
+        app.checkNowBounded()
         val v = app.current
         val body = if (v == null) {
             "<p>Noch keine App-Version verfügbar. Der Server holt sie automatisch, sobald eine veröffentlicht ist.</p>"
@@ -63,6 +64,7 @@ fun Route.appRoutes(app: AppReleases) {
 
     get("/app/version.json") {
         call.response.header(HttpHeaders.CacheControl, "no-cache")
+        app.checkNowBounded()
         val v = app.current ?: return@get call.respond(HttpStatusCode.NotFound, ErrorDto("Noch keine App-Version verfügbar"))
         call.respond(v)
     }

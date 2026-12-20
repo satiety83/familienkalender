@@ -7,7 +7,7 @@ Die App kommt nicht aus dem Play Store, sondern von eurem eigenen Server:
 
 ```
 Tag app-vX.Y.Z pushen → GitHub baut und signiert die APK (Release)
-                      → der Server holt sie innerhalb von 30 Minuten ab (/app/)
+                      → der Server holt sie ab, sobald jemand /app/ öffnet (spätestens nach 5 Minuten)
                       → die App meldet „Neue App-Version verfügbar“
 ```
 
@@ -32,7 +32,7 @@ git push origin app-v0.2.0
 ```
 
 Den Fortschritt siehst du unter **Actions → App-Release** im GitHub-Repository. Der Server prüft alle
-30 Minuten (`APP_RELEASE_CHECK_MINUTES`) auf neue Releases. Wer nicht warten will, startet den Stack in Dockhand neu.
+5 Minuten (`APP_RELEASE_CHECK_MINUTES`) und zusätzlich sofort, wenn jemand `/app/` öffnet oder die App nach Updates fragt.
 
 ## Erstinstallation
 
