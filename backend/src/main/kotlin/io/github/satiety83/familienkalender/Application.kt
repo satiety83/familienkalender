@@ -11,7 +11,7 @@ import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.bearer
+import io.ktor.server.auth.AuthenticationFailedCause
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
@@ -70,10 +70,10 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
         filter { (it.request.uri.startsWith("/api") && !it.request.uri.startsWith("/api/revision")) || it.request.uri.startsWith("/app/familienkalender.apk") }
     }
     install(StatusPages) {
-        exception<BadRequest> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorDto(e.message ?: "UngÃ¼ltige Anfrage")) }
+        exception<BadRequest> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorDto(e.message ?: "Ungültige Anfrage")) }
         exception<NotFound> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorDto(e.message ?: "Nicht gefunden")) }
         exception<io.ktor.server.plugins.BadRequestException> { call, e ->
-            call.respond(HttpStatusCode.BadRequest, ErrorDto("UngÃ¼ltige Anfrage: ${e.cause?.message ?: e.message}"))
+            call.respond(HttpStatusCode.BadRequest, ErrorDto("Ungültige Anfrage: ${e.cause?.message ?: e.message}"))
         }
         exception<Throwable> { call, e ->
             log.error("Fehler bei {}", call.request.uri, e)
@@ -82,16 +82,22 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
     }
     val guard = LoginGuard()
     install(Authentication) {
-        bearer("family") {
-            realm = "familienkalender"
-            authenticate { cred ->
-                val client = guard.clientOf(this)
-                if (MessageDigest.isEqual(cred.token.toByteArray(), cfg.familyToken.toByteArray())) {
+        // Eigene Prüfung statt bearer(): Ktors Parser lehnt Codes mit Leerzeichen, Komma usw. ab.
+        provider("family") {
+            authenticate { ctx ->
+                val call = ctx.call
+                val client = guard.clientOf(call)
+                val given = call.request.headers[HttpHeaders.Authorization]
+                    ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)
+                if (given != null && familyCodeMatches(given, cfg.familyToken)) {
                     guard.success(client)
-                    UserIdPrincipal("familie")
+                    ctx.principal(UserIdPrincipal("familie"))
                 } else {
-                    guard.failure(client)
-                    null
+                    if (given != null) guard.failure(client)
+                    ctx.challenge("family", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
+                        c.respond(HttpStatusCode.Unauthorized, ErrorDto("Familien-Code fehlt oder ist falsch"))
+                        challenge.complete()
+                    }
                 }
             }
         }
@@ -150,7 +156,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
                         ?: Instant.now().minus(Duration.ofDays(7))
                     val to = call.request.queryParameters["to"]?.toInstantParam("to")
                         ?: from.plus(Duration.ofDays(42))
-                    if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groÃŸ (max. 400 Tage)")
+                    if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groß (max. 400 Tage)")
                     call.respond(repo.listEvents(from, to).map { it.toDto() })
                 }
                 post("/events") {
@@ -177,7 +183,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
     }
 }
 
-// ---------- PrÃ¼fungen ----------
+// ---------- Prüfungen ----------
 
 private val colorRegex = Regex("^#[0-9A-Fa-f]{6}$")
 
@@ -186,7 +192,7 @@ private fun PersonDto.validated(): PersonDto {
     if (n.isEmpty() || n.length > 60) throw BadRequest("Name fehlt oder ist zu lang")
     if (!colorRegex.matches(color)) throw BadRequest("Farbe muss im Format #RRGGBB sein")
     val mail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-    if (mail != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(mail)) throw BadRequest("E-Mail-Adresse ist ungÃ¼ltig")
+    if (mail != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(mail)) throw BadRequest("E-Mail-Adresse ist ungültig")
     return copy(name = n, color = color.uppercase(), email = mail)
 }
 
@@ -216,12 +222,23 @@ private fun EventDto.toInput(cfg: Config): EventInput {
     )
 }
 
-private fun String.toUuid(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw BadRequest("UngÃ¼ltige ID") }
+private fun String.toUuid(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw BadRequest("Ungültige ID") }
 
 private fun ApplicationCall.uuidParam(): UUID = (parameters["id"] ?: throw BadRequest("ID fehlt")).toUuid()
 
 private fun String.toInstantParam(name: String): Instant = try {
     Instant.parse(this)
 } catch (_: DateTimeParseException) {
-    throw BadRequest("$name ist kein gÃ¼ltiger Zeitpunkt (ISO-8601 erwartet)")
+    throw BadRequest("$name ist kein gültiger Zeitpunkt (ISO-8601 erwartet)")
+}
+
+/**
+ * Vergleicht den gesendeten Code mit FAMILY_TOKEN. Die App sendet ihn URL-kodiert (damit Umlaute und
+ * Sonderzeichen im HTTP-Header gehen); ältere App-Versionen senden ihn unverändert.
+ */
+internal fun familyCodeMatches(given: String, expected: String): Boolean {
+    val exp = expected.toByteArray(Charsets.UTF_8)
+    if (MessageDigest.isEqual(given.trim().toByteArray(Charsets.UTF_8), exp)) return true
+    val decoded = runCatching { java.net.URLDecoder.decode(given.trim(), Charsets.UTF_8) }.getOrNull() ?: return false
+    return MessageDigest.isEqual(decoded.toByteArray(Charsets.UTF_8), exp)
 }

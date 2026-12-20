@@ -40,7 +40,8 @@ class ApiClient(baseUrl: String, private val token: String) {
             ?: if (method == "POST" || method == "PUT") "".toRequestBody(JSON_TYPE) else null
         val req = Request.Builder()
             .url(base + path)
-            .header("Authorization", "Bearer $token")
+            // URL-kodiert, damit auch Umlaute und Sonderzeichen im Familien-Code gehen.
+            .header("Authorization", "Bearer ${java.net.URLEncoder.encode(token, "UTF-8")}")
             .method(method, reqBody)
             .build()
         http.newCall(req).execute().use { resp ->
