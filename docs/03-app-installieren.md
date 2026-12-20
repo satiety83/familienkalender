@@ -59,11 +59,21 @@ signiert. So eine APK lässt sich **nicht** über eine echte Version installiere
 
 ## Erster Start
 
-1. Server-Adresse eingeben, z. B. `https://familie.deine-domain.de`
-   (im Heimnetz zum Testen auch `http://<IP der Synology>:8095`)
-2. Zugangsschlüssel (`FAMILY_TOKEN`) eingeben → **Verbinden**
-3. Einmalig auf einem Gerät unter **⚙ → Personen** die Familie anlegen: Name, Farbe und die
-   Microsoft-365-Adresse, falls vorhanden
+Die Server-Adresse ist in der App eingebaut, wenn im GitHub-Repository die Variable `APP_SERVER_URL`
+gesetzt ist (Einstellungen → Secrets and variables → Actions → Variables), z. B. `https://familie.deine-domain.de`.
+Die Adresse steckt dann in der APK; wer die APK herunterlädt, kann sie auslesen.
+
+**Erstes Gerät:** den **Familien-Code** eingeben → **Verbinden**. Das ist der Wert von `FAMILY_TOKEN`
+aus der Dockhand-Umgebung des Stacks.
+
+**Alle weiteren Geräte:** Auf einem eingerichteten Gerät **⚙ → Verbindung → Weiteres Gerät verbinden** antippen.
+Auf dem neuen Gerät **QR-Code scannen** und den angezeigten Code scannen. Fertig, ohne Abtippen.
+
+Danach einmalig auf einem Gerät unter **⚙ → Personen** die Familie anlegen: Name, Farbe und die
+Microsoft-365-Adresse, falls vorhanden.
+
+Ohne eingebaute Adresse (oder für einen anderen Server) gibt es auf dem Einrichtungsbildschirm
+**Anderen Server verwenden**, z. B. `http://<IP der Synology>:8095` im Heimnetz.
 
 ## Tablet als Wandkalender
 

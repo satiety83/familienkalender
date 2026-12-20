@@ -74,7 +74,7 @@ class ApiClient(baseUrl: String, private val token: String) {
 /** Verständliche Fehlermeldung für die Anzeige. */
 fun Throwable.userMessage(): String = when (this) {
     is ApiException -> when (code) {
-        401 -> "Zugangsschlüssel ist falsch"
+        401 -> "Der Familien-Code stimmt nicht"
         404 -> message ?: "Nicht gefunden"
         else -> message ?: "Serverfehler ($code)"
     }

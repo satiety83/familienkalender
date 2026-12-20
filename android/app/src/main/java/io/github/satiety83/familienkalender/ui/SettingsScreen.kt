@@ -1,5 +1,6 @@
 package io.github.satiety83.familienkalender.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,25 +43,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.satiety83.familienkalender.FamilyViewModel
+import io.github.satiety83.familienkalender.data.Pairing
 import io.github.satiety83.familienkalender.data.Person
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Erster Start: Server-Adresse und Zugangsschlüssel eingeben. */
+/** Erster Start: per QR-Code von einem anderen Gerät oder mit dem Familien-Code verbinden. */
 @Composable
 fun SetupScreen(vm: FamilyViewModel) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Card(Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("Familienkalender einrichten", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Gib die Adresse deines Servers auf der Synology und den Zugangsschlüssel (FAMILY_TOKEN) ein.",
+                    "Ist der Kalender schon auf einem anderen Gerät eingerichtet? Dort unter ⚙ → Verbindung → " +
+                        "„Weiteres Gerät verbinden“ tippen und den QR-Code hier scannen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -72,36 +80,88 @@ fun SetupScreen(vm: FamilyViewModel) {
 
 @Composable
 private fun ConnectionForm(vm: FamilyViewModel, initialUrl: String, onDone: () -> Unit) {
-    var url by remember { mutableStateOf(initialUrl) }
+    val context = LocalContext.current
+    var url by remember { mutableStateOf(initialUrl.takeIf { it != vm.defaultServerUrl } ?: "") }
     var token by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    OutlinedTextField(
-        value = url,
-        onValueChange = { url = it },
-        label = { Text("Server-Adresse") },
-        placeholder = { Text("https://kalender.deine-domain.de") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    // Mit eingebauter Adresse wird das Feld nur auf Wunsch gezeigt.
+    var showUrl by remember { mutableStateOf(vm.defaultServerUrl.isEmpty() || url.isNotEmpty()) }
+    val done: (String?) -> Unit = { err -> if (err == null) onDone() else error = err }
+
+    Button(
+        onClick = {
+            error = null
+            Pairing.scan(context, onResult = { vm.connectWithPairing(it, done) }, onError = { error = it })
+        },
+        enabled = !vm.ui.busy,
         modifier = Modifier.fillMaxWidth(),
-    )
+    ) { Text("QR-Code scannen") }
+
+    Text("oder Familien-Code eingeben:", style = MaterialTheme.typography.bodyMedium)
+    if (showUrl) {
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("Server-Adresse") },
+            placeholder = { Text(vm.defaultServerUrl.ifEmpty { "https://familie.deine-domain.de" }) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     OutlinedTextField(
         value = token,
         onValueChange = { token = it },
-        label = { Text("Zugangsschlüssel") },
+        label = { Text("Familien-Code") },
+        supportingText = { Text("Steht auf einem eingerichteten Gerät unter ⚙ → Verbindung.") },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         modifier = Modifier.fillMaxWidth(),
     )
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(
+    OutlinedButton(
         onClick = {
             error = null
-            vm.connect(url, token) { err -> if (err == null) onDone() else error = err }
+            vm.connect(url, token, done)
         },
         enabled = !vm.ui.busy,
         modifier = Modifier.fillMaxWidth(),
     ) { Text(if (vm.ui.busy) "Verbinde …" else "Verbinden") }
+    if (!showUrl) {
+        TextButton(onClick = { showUrl = true }) { Text("Anderen Server verwenden") }
+    }
+}
+
+/** Zeigt den QR-Code und den Familien-Code, damit sich weitere Geräte verbinden können. */
+@Composable
+private fun PairingDialog(vm: FamilyViewModel, onDismiss: () -> Unit) {
+    val text = remember { vm.pairingText() }
+    val qr = remember(text) { Pairing.qrBitmap(text).asImageBitmap() }
+    val code = remember(text) { Pairing.parse(text)?.code.orEmpty() }
+    var showCode by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Weiteres Gerät verbinden") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Auf dem neuen Gerät die App öffnen, „QR-Code scannen“ tippen und diesen Code scannen.")
+                Image(qr, contentDescription = "QR-Code zum Verbinden", modifier = Modifier.size(260.dp))
+                if (showCode) {
+                    Text("Familien-Code:", style = MaterialTheme.typography.bodySmall)
+                    Text(code, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                } else {
+                    TextButton(onClick = { showCode = true }) { Text("Familien-Code zum Abtippen anzeigen") }
+                }
+                Text(
+                    "Wer diesen Code hat, kann euren Kalender sehen und ändern. Nur in der Familie weitergeben.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fertig") } },
+    )
 }
 
 @Composable
@@ -109,6 +169,7 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
     val s = vm.ui
     var editPerson by remember { mutableStateOf<Person?>(null) }
     var changeConnection by remember { mutableStateOf(false) }
+    var showPairing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.loadStatus() }
 
     Column(
@@ -201,10 +262,13 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
             }
             if (changeConnection) {
                 ConnectionForm(vm, initialUrl = s.serverUrl, onDone = { changeConnection = false })
+                TextButton(onClick = { changeConnection = false }) { Text("Abbrechen") }
             } else {
+                Button(onClick = { showPairing = true }) { Text("Weiteres Gerät verbinden") }
                 OutlinedButton(onClick = { changeConnection = true }) { Text("Verbindung ändern") }
             }
         }
+        if (showPairing) PairingDialog(vm, onDismiss = { showPairing = false })
 
         Section("App") {
             Text("Version ${vm.appVersionName}", style = MaterialTheme.typography.bodyMedium)

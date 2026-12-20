@@ -65,6 +65,8 @@ jobs:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          # Fest eingebaute Server-Adresse (Repository-Variable, optional)
+          APP_SERVER_URL: ${{ vars.APP_SERVER_URL }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
           chmod +x gradlew

@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.satiety83.familienkalender.data.ApiClient
+import io.github.satiety83.familienkalender.data.Pairing
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
 import io.github.satiety83.familienkalender.data.SettingsStore
@@ -225,13 +226,29 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Einstellungen ----------
 
+    /** Fest eingebaute Server-Adresse (leer, wenn die App ohne gebaut wurde). */
+    val defaultServerUrl: String = BuildConfig.DEFAULT_SERVER_URL
+
+    /** Inhalt des QR-Codes, mit dem sich weitere Geräte verbinden. */
+    fun pairingText(): String = Pairing.encode(ui.serverUrl, store.token)
+
+    /** Verbindet mit dem Inhalt eines gescannten QR-Codes. */
+    fun connectWithPairing(text: String, onResult: (String?) -> Unit) {
+        val p = Pairing.parse(text) ?: return onResult("Das ist kein Einrichtungs-Code des Familienkalenders")
+        connect(p.server, p.code, onResult)
+    }
+
     /** Prüft die Verbindung und speichert sie bei Erfolg. Liefert null oder eine Fehlermeldung. */
     fun connect(url: String, token: String, onResult: (String?) -> Unit) {
-        var u = url.trim().trimEnd('/')
+        var u = url.trim().trimEnd('/').ifEmpty { BuildConfig.DEFAULT_SERVER_URL }
         if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
         val t = token.trim()
-        if (u.isEmpty() || t.isEmpty()) {
-            onResult("Bitte Adresse und Zugangsschlüssel eingeben")
+        if (u.isEmpty()) {
+            onResult("Bitte die Server-Adresse eingeben")
+            return
+        }
+        if (t.isEmpty()) {
+            onResult("Bitte den Familien-Code eingeben")
             return
         }
         viewModelScope.launch {
