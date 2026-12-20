@@ -79,47 +79,78 @@ class Repo(private val db: Db) {
     private fun Connection.event(id: UUID): EventRow? =
         query("SELECT * FROM events WHERE id = ? AND NOT deleted", id) { it.toEvent() }.firstOrNull()
 
-    private fun Connection.insertEvent(personId: UUID, e: EventInput, state: String): EventRow {
+    private fun Connection.insertEvent(personId: UUID, e: EventInput, state: String, group: UUID? = null): EventRow {
         val id = UUID.randomUUID()
         exec(
-            """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, sync_state, rev)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            id, personId, e.title, e.location, e.notes, e.start, e.end, e.allDay, state, nextRev(),
+            """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, sync_state, group_id, rev)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            id, personId, e.title, e.location, e.notes, e.start, e.end, e.allDay, state, group, nextRev(),
         )
         return event(id)!!
     }
 
-    suspend fun createEvent(person: PersonRow, e: EventInput): EventRow = db.tx { c ->
-        c.insertEvent(person.id, e, if (person.email != null) PENDING_CREATE else LOCAL)
+    private fun stateFor(p: PersonRow) = if (p.email != null) PENDING_CREATE else LOCAL
+
+    /** Legt den Termin an; bei mehreren Personen je Person eine Kopie mit gemeinsamer group_id. */
+    suspend fun createEvent(persons: List<PersonRow>, e: EventInput): EventRow = db.tx { c ->
+        val group = if (persons.size > 1) UUID.randomUUID() else null
+        persons.map { p -> c.insertEvent(p.id, e, stateFor(p), group) }.first()
     }
 
-    suspend fun updateEvent(id: UUID, person: PersonRow, e: EventInput): EventRow = db.tx { c ->
+    /**
+     * Ändert den Termin und alle Kopien seiner Gruppe. Kopien von Personen, die nicht mehr dabei sind,
+     * werden gelöscht; neu hinzugekommene Personen bekommen eine Kopie.
+     */
+    suspend fun updateEvent(id: UUID, persons: List<PersonRow>, e: EventInput): EventRow = db.tx { c ->
         val old = c.query("SELECT * FROM events WHERE id = ? AND NOT deleted FOR UPDATE", id) { it.toEvent() }.firstOrNull()
             ?: throw NotFound("Termin nicht gefunden")
+        val rows = old.groupId?.let { g ->
+            c.query("SELECT * FROM events WHERE group_id = ? AND NOT deleted FOR UPDATE", g) { it.toEvent() }
+        } ?: listOf(old)
+        val target = persons.map { it.id }.toSet()
+        val group = old.groupId ?: if (persons.size > 1) UUID.randomUUID() else null
 
-        if (old.personId != person.id) {
-            // Termin wandert in den Kalender einer anderen Person: alten löschen, neuen anlegen.
-            c.markDeleted(old)
-            return@tx c.insertEvent(person.id, e, if (person.email != null) PENDING_CREATE else LOCAL)
+        var result: EventRow? = null
+        for (r in rows) {
+            if (r.personId in target) {
+                val updated = c.updateRow(r, e, group)
+                if (r.id == id || result == null) result = updated
+            } else {
+                c.markDeleted(r)
+            }
         }
+        val existing = rows.map { it.personId }.toSet()
+        for (p in persons) {
+            if (p.id !in existing) {
+                val created = c.insertEvent(p.id, e, stateFor(p), group)
+                if (result == null) result = created
+            }
+        }
+        result!!
+    }
 
+    private fun Connection.updateRow(old: EventRow, e: EventInput, group: UUID?): EventRow {
         val newState = when (old.syncState) {
             SYNCED, PENDING_UPDATE -> PENDING_UPDATE
             else -> old.syncState
         }
         val bodyDirty = old.bodyDirty || (old.notes ?: "") != (e.notes ?: "")
-        c.exec(
+        exec(
             """UPDATE events SET title = ?, location = ?, notes = ?, start_at = ?, end_at = ?, all_day = ?,
-               sync_state = ?, body_dirty = ?, rev = ? WHERE id = ?""",
-            e.title, e.location, e.notes, e.start, e.end, e.allDay, newState, bodyDirty, c.nextRev(), id,
+               sync_state = ?, body_dirty = ?, group_id = ?, rev = ? WHERE id = ?""",
+            e.title, e.location, e.notes, e.start, e.end, e.allDay, newState, bodyDirty, group, nextRev(), old.id,
         )
-        c.event(id)!!
+        return event(old.id)!!
     }
 
+    /** Löscht den Termin samt aller Kopien seiner Gruppe. */
     suspend fun deleteEvent(id: UUID) = db.tx { c ->
         val old = c.query("SELECT * FROM events WHERE id = ? AND NOT deleted FOR UPDATE", id) { it.toEvent() }.firstOrNull()
             ?: throw NotFound("Termin nicht gefunden")
-        c.markDeleted(old)
+        val rows = old.groupId?.let { g ->
+            c.query("SELECT * FROM events WHERE group_id = ? AND NOT deleted FOR UPDATE", g) { it.toEvent() }
+        } ?: listOf(old)
+        rows.forEach { c.markDeleted(it) }
     }
 
     private fun Connection.markDeleted(e: EventRow) {

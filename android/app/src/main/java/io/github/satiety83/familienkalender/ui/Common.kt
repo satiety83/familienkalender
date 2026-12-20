@@ -2,11 +2,13 @@ package io.github.satiety83.familienkalender.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -117,13 +119,13 @@ fun PersonAvatar(person: Person, size: Dp = 36.dp) {
 @Composable
 fun EventCard(
     event: Event,
-    person: Person?,
+    people: List<Person>,
     day: LocalDate?,
     showPerson: Boolean,
     large: Boolean,
     onClick: () -> Unit,
 ) {
-    val color = person?.color.toColor()
+    val color = people.firstOrNull()?.color.toColor()
     Row(
         Modifier
             .fillMaxWidth()
@@ -132,7 +134,11 @@ fun EventCard(
             .background(color.copy(alpha = 0.16f))
             .clickable(onClick = onClick),
     ) {
-        Box(Modifier.width(5.dp).fillMaxHeight().background(color))
+        // Farbstreifen: bei mehreren Personen je Person ein Abschnitt.
+        Column(Modifier.width(5.dp).fillMaxHeight()) {
+            if (people.size <= 1) Box(Modifier.fillMaxSize().background(color))
+            else people.forEach { Box(Modifier.fillMaxWidth().weight(1f).background(it.color.toColor())) }
+        }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -150,8 +156,16 @@ fun EventCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (showPerson && person != null) {
-                Text(person.name, style = MaterialTheme.typography.labelMedium, color = color)
+            if (showPerson && people.isNotEmpty()) {
+                Text(
+                    people.joinToString(", ") { it.name },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (people.size == 1) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (people.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 2.dp)) {
+                    people.forEach { PersonDot(it.color.toColor(), 9.dp) }
+                }
             }
             event.location?.let {
                 Text(

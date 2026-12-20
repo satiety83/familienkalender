@@ -45,6 +45,10 @@ private val SCHEMA = """
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS events_graph_idx ON events(person_id, graph_id) WHERE graph_id IS NOT NULL;
+
+    -- Termin für mehrere Personen: je Person eine Zeile (eigene Outlook-Kopie), verbunden über group_id.
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS group_id UUID;
+    CREATE INDEX IF NOT EXISTS events_group_idx ON events(group_id) WHERE group_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS events_range_idx ON events(start_at, end_at);
 
     CREATE TABLE IF NOT EXISTS sync_state (
@@ -132,6 +136,7 @@ internal fun ResultSet.toEvent() = EventRow(
     syncState = getString("sync_state"),
     bodyDirty = getBoolean("body_dirty"),
     rev = getLong("rev"),
+    groupId = getObject("group_id", UUID::class.java),
 )
 
 internal fun ResultSet.toSyncState() = SyncStateRow(

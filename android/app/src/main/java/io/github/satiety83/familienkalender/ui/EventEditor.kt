@@ -1,6 +1,7 @@
 package io.github.satiety83.familienkalender.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,7 +79,8 @@ fun EventEditorDialog(
     val e0 = event.endAt(zone)
 
     var title by remember { mutableStateOf(event.title) }
-    var personId by remember { mutableStateOf(event.personId) }
+    // Ausgewählte Personen in der Reihenfolge der Personenliste.
+    var selected by remember { mutableStateOf(event.members.toSet()) }
     var allDay by remember { mutableStateOf(event.allDay) }
     var startDate by remember { mutableStateOf(s0.toLocalDate()) }
     var startTime by remember { mutableStateOf(s0.toLocalTime().withSecond(0).withNano(0)) }
@@ -103,8 +105,10 @@ fun EventEditorDialog(
         } else {
             startDateTime() to endDateTime()
         }
+        val ids = persons.mapNotNull { it.id }.filter { it in selected }.ifEmpty { selected.toList() }
         return event.copy(
-            personId = personId,
+            personId = ids.first(),
+            personIds = ids,
             title = title.trim(),
             allDay = allDay,
             start = s.toInstant().toString(),
@@ -136,15 +140,38 @@ fun EventEditorDialog(
                 )
 
                 Text("Für wen?", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(persons, key = { it.id ?: it.name }) { p ->
+                val allIds = persons.mapNotNull { it.id }.toSet()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (allIds.size > 1) {
                         FilterChip(
-                            selected = p.id == personId,
-                            onClick = { p.id?.let { personId = it } },
+                            selected = selected.containsAll(allIds),
+                            onClick = {
+                                selected = if (selected.containsAll(allIds)) setOf(event.members.first()) else allIds
+                            },
+                            label = { Text("Alle") },
+                        )
+                    }
+                    for (p in persons) {
+                        val id = p.id ?: continue
+                        FilterChip(
+                            selected = id in selected,
+                            // Mindestens eine Person bleibt ausgewählt.
+                            onClick = {
+                                selected = if (id !in selected) selected + id
+                                else if (selected.size > 1) selected - id
+                                else selected
+                            },
                             label = { Text(p.name) },
                             leadingIcon = { PersonDot(p.color.toColor()) },
                         )
                     }
+                }
+                if (selected.size > 1) {
+                    Text(
+                        "Jede Person mit Microsoft-365-Adresse bekommt den Termin in ihren Outlook-Kalender.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

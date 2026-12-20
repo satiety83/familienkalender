@@ -38,7 +38,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.2.1"
+const val VERSION = "0.3.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -162,15 +162,13 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
                 }
                 post("/events") {
                     val dto = call.receive<EventDto>()
-                    val person = repo.getPerson(dto.personId.toUuid()) ?: throw BadRequest("Person nicht gefunden")
-                    val created = repo.createEvent(person, dto.toInput(cfg))
+                    val created = repo.createEvent(dto.persons(repo), dto.toInput(cfg))
                     sync.requestSync()
                     call.respond(HttpStatusCode.Created, created.toDto())
                 }
                 put("/events/{id}") {
                     val dto = call.receive<EventDto>()
-                    val person = repo.getPerson(dto.personId.toUuid()) ?: throw BadRequest("Person nicht gefunden")
-                    val updated = repo.updateEvent(call.uuidParam(), person, dto.toInput(cfg))
+                    val updated = repo.updateEvent(call.uuidParam(), dto.persons(repo), dto.toInput(cfg))
                     sync.requestSync()
                     call.respond(updated.toDto())
                 }
@@ -242,4 +240,11 @@ internal fun familyCodeMatches(given: String, expected: String): Boolean {
     if (MessageDigest.isEqual(given.trim().toByteArray(Charsets.UTF_8), exp)) return true
     val decoded = runCatching { java.net.URLDecoder.decode(given.trim(), Charsets.UTF_8) }.getOrNull() ?: return false
     return MessageDigest.isEqual(decoded.toByteArray(Charsets.UTF_8), exp)
+}
+
+/** Alle Personen des Termins (personIds, sonst personId), geprüft und ohne Doppelte. */
+private suspend fun EventDto.persons(repo: Repo): List<PersonRow> {
+    val ids = personIds.ifEmpty { listOf(personId) }.map { it.toUuid() }.distinct()
+    if (ids.isEmpty()) throw BadRequest("Für wen ist der Termin?")
+    return ids.map { repo.getPerson(it) ?: throw BadRequest("Person nicht gefunden") }
 }

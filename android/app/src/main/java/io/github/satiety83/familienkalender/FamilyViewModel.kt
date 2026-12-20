@@ -50,7 +50,7 @@ data class UiState(
     /** Hinweis zum Update (Fehler, "aktuell", ...). */
     val updateMessage: String? = null,
 ) {
-    val visibleEvents: List<Event> get() = events.filter { it.personId !in hiddenPersons }
+    val visibleEvents: List<Event> get() = events.filter { e -> e.displayPersons.any { it !in hiddenPersons } }
     val visiblePersons: List<Person> get() = persons.filter { it.id !in hiddenPersons }
     val personById: Map<String, Person> get() = persons.associateBy { it.id ?: "" }
 }
@@ -138,7 +138,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             val events = a.events(from.atStartOfDay(zone).toInstant(), to.atStartOfDay(zone).toInstant())
             revision = rev
             loadedRange = from to to
-            ui = ui.copy(persons = persons, events = events, loading = false, error = null)
+            ui = ui.copy(persons = persons, events = mergeGroups(events, persons), loading = false, error = null)
         } catch (e: Exception) {
             ui = ui.copy(loading = false, error = e.userMessage())
         }
@@ -358,4 +358,33 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         store.immersive = v
         ui = ui.copy(immersive = v)
     }
+}
+
+/**
+ * Fasst die Kopien eines Termins für mehrere Personen zu einer Karte zusammen. Wurde eine Kopie in Outlook
+ * geändert (anderer Titel oder andere Zeit), bleibt sie eine eigene Karte. Jede Karte kennt aber alle
+ * Personen der Gruppe, damit Bearbeiten in der App für alle gilt.
+ */
+internal fun mergeGroups(events: List<Event>, persons: List<Person>): List<Event> {
+    val order = persons.mapIndexed { i, p -> p.id to i }.toMap()
+    val byGroup = events.filter { it.groupId != null }.groupBy { it.groupId }
+    val done = mutableSetOf<String>()
+    val out = mutableListOf<Event>()
+    for (e in events) {
+        val g = e.groupId
+        if (g == null) { out += e; continue }
+        if (!done.add(g)) continue
+        val rows = byGroup.getValue(g)
+        val all = rows.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
+        rows.groupBy { listOf(it.title, it.start, it.end, it.allDay, it.location) }.values.forEach { same ->
+            val shown = same.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
+            val first = same.minByOrNull { order[it.personId] ?: Int.MAX_VALUE }!!
+            out += first.copy(
+                personIds = all,
+                shownFor = shown,
+                syncState = same.firstOrNull { it.pending }?.syncState ?: first.syncState,
+            )
+        }
+    }
+    return out
 }

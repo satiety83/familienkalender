@@ -26,7 +26,15 @@ data class Event(
     val notes: String? = null,
     val recurring: Boolean = false,
     val syncState: String? = null,
+    /** Gemeinsame Kennung, wenn der Termin für mehrere Personen gilt. */
+    val groupId: String? = null,
+    /** Alle Personen des Termins (beim Speichern: für wen). Leer = nur [personId]. */
+    val personIds: List<String> = emptyList(),
+    /** Nur in der App: für welche Personen diese Karte steht (gleiche Kopien zusammengefasst). */
+    @kotlinx.serialization.Transient val shownFor: List<String> = emptyList(),
 ) {
+    val members: List<String> get() = personIds.ifEmpty { listOf(personId) }
+    val displayPersons: List<String> get() = shownFor.ifEmpty { listOf(personId) }
     fun startAt(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = Instant.parse(start).atZone(zone)
     fun endAt(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = Instant.parse(end).atZone(zone)
     val pending: Boolean get() = syncState?.startsWith("PENDING") == true

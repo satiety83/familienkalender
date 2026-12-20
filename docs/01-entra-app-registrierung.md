@@ -82,6 +82,7 @@ Microsoft-365-Adresse eintragen. Kinder ohne Konto bekommen keine Adresse: ihre 
 
 - Jede Minute (einstellbar mit `SYNC_INTERVAL_SECONDS`) und sofort nach jeder Änderung in der App.
 - Termine aus der App landen im **Standardkalender** der Person in Outlook.
+- Termine für mehrere Personen werden in den Kalender **jeder** gewählten Person eingetragen (eine Kopie pro Person). Ändert jemand seine Kopie direkt in Outlook, gilt das nur für diese Kopie; Ändern oder Löschen in der App wirkt auf alle.
 - Termine aus Outlook erscheinen in der App, und zwar für 60 Tage zurück und 400 Tage voraus.
 - Serientermine werden als einzelne Termine angezeigt. Eine Änderung in der App betrifft nur diesen einen Termin.
 - Lange Notizen aus Outlook (z. B. Teams-Einladungen) werden als Text übernommen. Die Formatierung in Outlook

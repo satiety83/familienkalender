@@ -49,6 +49,7 @@ Der Server läuft dann auf `http://localhost:8095`. Im Android-Emulator erreichs
 - Personen mit Farbe, optional mit Microsoft-365-Adresse
 - Termine anlegen, ändern, löschen, ganztägig oder über mehrere Tage
 - Beidseitiger Abgleich mit dem Outlook-Standardkalender jeder Person (Delta-Abfragen)
+- Termine für mehrere Personen oder „Alle“: jede Person bekommt eine eigene Kopie in ihrem Outlook-Kalender; Ändern und Löschen in der App wirkt auf alle Kopien
 - Tablet: Wochenansicht, Tagesansicht mit einer Spalte pro Person, Liste, große Uhr, Wandmodus
 - Handy: Liste und Tagesansicht
 - Updates ohne Play Store: GitHub baut die signierte APK, der Server bietet sie unter `/app/` an,

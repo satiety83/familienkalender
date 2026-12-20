@@ -30,6 +30,10 @@ data class EventDto(
     val notes: String? = null,
     val recurring: Boolean = false,
     val syncState: String? = null,
+    /** Gemeinsame Kennung, wenn der Termin für mehrere Personen gilt (je Person eine Kopie). */
+    val groupId: String? = null,
+    /** Beim Anlegen/Ändern: alle Personen des Termins. Leer = nur [personId]. */
+    val personIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -95,6 +99,7 @@ data class EventRow(
     val syncState: String,
     val bodyDirty: Boolean,
     val rev: Long,
+    val groupId: UUID? = null,
 ) {
     fun toDto() = EventDto(
         id = id.toString(),
@@ -107,6 +112,7 @@ data class EventRow(
         notes = notes,
         recurring = recurring,
         syncState = syncState,
+        groupId = groupId?.toString(),
     )
 }
 

@@ -73,7 +73,7 @@ fun WeekView(
                 Spacer(Modifier.height(6.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxSize()) {
                     items(eventsOnDay(events, day), key = { it.id ?: it.hashCode().toString() }) { ev ->
-                        EventCard(ev, persons[ev.personId], day, showPerson = false, large = false) { onEventClick(ev) }
+                        EventCard(ev, ev.displayPersons.mapNotNull { persons[it] }, day, showPerson = false, large = false) { onEventClick(ev) }
                     }
                 }
             }
@@ -133,7 +133,7 @@ fun DayView(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (p in s.visiblePersons) {
-            val mine = events.filter { it.personId == p.id }
+            val mine = events.filter { p.id in it.displayPersons }
             Column(
                 Modifier
                     .weight(1f)
@@ -160,7 +160,7 @@ fun DayView(
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
                     items(mine, key = { it.id ?: it.hashCode().toString() }) { ev ->
-                        EventCard(ev, persons[ev.personId], day, showPerson = false, large = true) { onEventClick(ev) }
+                        EventCard(ev, listOf(p), day, showPerson = false, large = true) { onEventClick(ev) }
                     }
                 }
             }
@@ -216,7 +216,7 @@ private fun EventList(
                 }
             }
             items(events, key = { "$day/${it.id}" }) { ev ->
-                EventCard(ev, persons[ev.personId], day, showPerson = true, large = true) { onEventClick(ev) }
+                EventCard(ev, ev.displayPersons.mapNotNull { persons[it] }, day, showPerson = true, large = true) { onEventClick(ev) }
             }
         }
         item { Spacer(Modifier.height(88.dp)) }
