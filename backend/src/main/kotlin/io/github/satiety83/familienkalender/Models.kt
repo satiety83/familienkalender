@@ -43,6 +43,8 @@ data class PersonSyncStatusDto(
     val lastSync: String? = null,
     val lastError: String? = null,
     val pending: Int = 0,
+    /** Wird gerade abgeglichen (oder kommt im laufenden Durchgang noch dran). */
+    val syncing: Boolean = false,
 )
 
 @Serializable
@@ -51,6 +53,8 @@ data class StatusDto(
     val graphConfigured: Boolean,
     val revision: Long,
     val persons: List<PersonSyncStatusDto>,
+    /** Abgleich angefordert oder läuft. */
+    val syncBusy: Boolean = false,
 )
 
 @Serializable

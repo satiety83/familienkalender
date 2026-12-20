@@ -43,7 +43,21 @@ class SyncService(
     /** Wie oft ein vollständiger Abgleich das Zeitfenster neu aufbaut. */
     private val fullSyncEvery = Duration.ofHours(12)
 
+    /** Abgleich angefordert, aber noch nicht begonnen. */
+    @Volatile
+    var requested = false
+        private set
+
+    /** Personen, die im laufenden Durchgang noch abgeglichen werden (inkl. der aktuellen). */
+    private val queue = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun isSyncing(personId: String) = personId in queue
+
+    /** Läuft gerade ein Abgleich oder ist einer angefordert? */
+    val busy: Boolean get() = graph != null && (requested || queue.isNotEmpty())
+
     fun requestSync() {
+        requested = true
         trigger.trySend(Unit)
     }
 
@@ -70,7 +84,10 @@ class SyncService(
     suspend fun syncAll() {
         val g = graph ?: return
         mutex.withLock {
-            for (p in repo.listPersons()) {
+            requested = false
+            val persons = repo.listPersons().filter { it.email != null }
+            queue.addAll(persons.map { it.id.toString() })
+            for (p in persons) {
                 val user = p.email ?: continue
                 try {
                     push(g, p, user)
@@ -79,6 +96,8 @@ class SyncService(
                 } catch (e: Exception) {
                     log.warn("Abgleich für {} fehlgeschlagen: {}", p.name, e.message)
                     repo.setSyncResult(p.id, e.message ?: e::class.simpleName)
+                } finally {
+                    queue.remove(p.id.toString())
                 }
             }
         }

@@ -211,6 +211,7 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                         )
                         if (p.email != null && st != null) {
                             val line = when {
+                                st.syncing -> "⟳ Abgleich läuft … (beim ersten Mal bis zu 2 Minuten)"
                                 st.lastError != null -> "⚠ ${st.lastError}"
                                 st.lastSync != null -> "Abgeglichen ${formatInstant(st.lastSync)}" +
                                     if (st.pending > 0) " · ${st.pending} ausstehend" else ""
@@ -219,7 +220,11 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                             Text(
                                 line,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (st.lastError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = when {
+                                    st.syncing -> MaterialTheme.colorScheme.primary
+                                    st.lastError != null -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }
@@ -242,7 +247,10 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (graph == true) {
-                OutlinedButton(onClick = { vm.syncNow() }, enabled = !s.busy) { Text("Jetzt abgleichen") }
+                val busy = s.status?.syncBusy == true
+                OutlinedButton(onClick = { vm.syncNow() }, enabled = !s.busy && !busy) {
+                    Text(if (busy) "Abgleich läuft …" else "Jetzt abgleichen")
+                }
             }
         }
 

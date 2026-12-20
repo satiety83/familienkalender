@@ -38,7 +38,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.2.0"
+const val VERSION = "0.2.1"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -123,7 +123,8 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
         authenticate("family") {
             route("/api") {
                 get("/status") {
-                    call.respond(StatusDto(VERSION, cfg.graphConfigured, repo.revision(), repo.syncStatus()))
+                    val persons = repo.syncStatus().map { it.copy(syncing = sync.isSyncing(it.personId) || (sync.busy && sync.requested && it.email != null)) }
+                    call.respond(StatusDto(VERSION, cfg.graphConfigured, repo.revision(), persons, syncBusy = sync.busy))
                 }
                 get("/revision") { call.respond(RevisionDto(repo.revision())) }
                 post("/sync") {

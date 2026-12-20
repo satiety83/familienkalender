@@ -15,6 +15,7 @@ import io.github.satiety83.familienkalender.data.Status
 import io.github.satiety83.familienkalender.data.AppVersion
 import io.github.satiety83.familienkalender.data.Updater
 import io.github.satiety83.familienkalender.data.userMessage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -201,17 +202,34 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteEvent(id: String, onDone: () -> Unit) = action({ it.deleteEvent(id) }, onDone)
 
     fun savePerson(p: Person, onDone: () -> Unit) =
-        action({ if (p.id == null) it.createPerson(p) else it.updatePerson(p) }, { onDone(); loadStatus() })
+        action({ if (p.id == null) it.createPerson(p) else it.updatePerson(p) }, { onDone(); if (p.email.isNullOrBlank()) loadStatus() else watchSync() })
 
     fun deletePerson(id: String, onDone: () -> Unit) = action({ it.deletePerson(id) }, { onDone(); loadStatus() })
 
-    fun syncNow() = action({ it.sync() }, {
-        viewModelScope.launch {
-            delay(4000)
-            loadStatus()
+    fun syncNow() = action({ it.sync() }, { watchSync() })
+
+    private var syncWatch: Job? = null
+
+    /**
+     * Fragt den Server alle 2 Sekunden nach dem Abgleich-Stand, bis er fertig ist (höchstens 10 Minuten),
+     * damit „Abgleich läuft …“ sichtbar ist und die Termine danach sofort erscheinen.
+     */
+    private fun watchSync() {
+        val a = api ?: return
+        syncWatch?.cancel()
+        syncWatch = viewModelScope.launch {
+            // Kurz warten: der Server beginnt den Durchgang 1,5 s nach der Anforderung.
+            ui = ui.copy(status = ui.status?.copy(syncBusy = true))
+            val until = System.currentTimeMillis() + 10 * 60_000
+            while (System.currentTimeMillis() < until) {
+                delay(2000)
+                val st = runCatching { a.status() }.getOrNull() ?: continue
+                ui = ui.copy(status = st)
+                if (!st.syncBusy) break
+            }
             load()
         }
-    })
+    }
 
     fun loadStatus() {
         val a = api ?: return
