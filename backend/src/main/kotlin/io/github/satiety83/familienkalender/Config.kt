@@ -24,6 +24,9 @@ data class Config(
     /** GitHub-Repository mit den App-Releases, z. B. satiety83/familienkalender. Leer = aus. */
     val appReleaseRepo: String?,
     val appReleaseCheckMinutes: Long,
+    /** Adressen von Microsoft; nur für Tests gegen einen nachgebauten Server änderbar. */
+    val graphBaseUrl: String = "https://graph.microsoft.com/v1.0",
+    val loginBaseUrl: String = "https://login.microsoftonline.com",
 ) {
     val graphConfigured: Boolean
         get() = !tenantId.isNullOrBlank() && !clientId.isNullOrBlank() && !clientSecret.isNullOrBlank()
@@ -52,6 +55,8 @@ data class Config(
                 appDir = Path.of(get("APP_DIR") ?: "/data/app"),
                 appReleaseRepo = if (env.containsKey("APP_RELEASE_REPO")) get("APP_RELEASE_REPO") else "satiety83/familienkalender",
                 appReleaseCheckMinutes = (get("APP_RELEASE_CHECK_MINUTES")?.toLong() ?: 5).coerceAtLeast(1),
+                graphBaseUrl = get("GRAPH_BASE_URL") ?: "https://graph.microsoft.com/v1.0",
+                loginBaseUrl = get("MS_LOGIN_BASE_URL") ?: "https://login.microsoftonline.com",
             )
         }
     }

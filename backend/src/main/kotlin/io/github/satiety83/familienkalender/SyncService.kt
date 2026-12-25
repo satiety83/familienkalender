@@ -27,6 +27,9 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
+/** Art eines Outlook-Eintrags, der eine Terminserie beschreibt. */
+private const val SERIES_MASTER = "seriesMaster"
+
 /**
  * Gleicht die Termine jeder Person mit ihrem Outlook-Standardkalender ab:
  * 1. lokale Änderungen hochladen, 2. Änderungen aus Outlook per Delta-Abfrage holen.
@@ -50,6 +53,9 @@ class SyncService(
 
     /** Personen, die im laufenden Durchgang noch abgeglichen werden (inkl. der aktuellen). */
     private val queue = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Personen, deren Kalender seit dem Serverstart schon einmal vollständig gelesen wurde. */
+    private val fullyRead = mutableSetOf<java.util.UUID>()
 
     fun isSyncing(personId: String) = personId in queue
 
@@ -172,14 +178,24 @@ class SyncService(
         val now = Instant.now()
         val deltaLink = state?.deltaLink
         val fullSyncAt = state?.fullSyncAt
-        val needFull = deltaLink == null || fullSyncAt == null ||
+        val needFull = deltaLink == null || fullSyncAt == null || p.id !in fullyRead ||
             Duration.between(fullSyncAt, now) > fullSyncEvery
 
         if (!needFull && deltaLink != null) {
             try {
-                val next = g.followDelta(deltaLink) { items -> items.forEach { apply(p, it, null) } }
-                repo.saveDelta(p.id, next, fullSyncAt)
-                return
+                val items = mutableListOf<JsonObject>()
+                val next = g.followDelta(deltaLink) { items += it }
+                val known = repo.syncedGraphIds(p.id)
+                val seriesChanged = items.any {
+                    it.str("type") == SERIES_MASTER || (it.containsKey("@removed") && it.str("id") !in known)
+                }
+                if (!seriesChanged) {
+                    applyAll(g, p, user, items)
+                    repo.saveDelta(p.id, next, fullSyncAt)
+                    return
+                }
+                // Eine Serie wurde geändert oder gelöscht (ihre Vorlage kennen wir nicht als Termin): Das kann alle ihre Termine betreffen, also alles neu lesen.
+                log.info("Terminserie von {} geändert oder gelöscht, lese den Kalender neu", p.name)
             } catch (e: GraphException) {
                 // 410: Delta-Token abgelaufen, dann neu aufbauen
                 if (e.status != 410 && e.status != 400) throw e
@@ -190,26 +206,55 @@ class SyncService(
         val today = LocalDate.now(cfg.familyZone)
         val from = today.minusDays(cfg.pastDays).atStartOfDay(cfg.familyZone).toInstant()
         val to = today.plusDays(cfg.futureDays).atStartOfDay(cfg.familyZone).toInstant()
-        val seen = mutableSetOf<String>()
-        val next = g.calendarViewDelta(user, from, to) { items -> items.forEach { apply(p, it, seen) } }
+        val items = mutableListOf<JsonObject>()
+        val next = g.calendarViewDelta(user, from, to) { items += it }
+        val seen = applyAll(g, p, user, items)
         // Was lokal als abgeglichen gilt, aber nicht mehr in Outlook steht, wurde dort gelöscht.
         val missing = repo.syncedGraphIds(p.id) - seen
         repo.deleteSyncedByGraphIds(p.id, missing)
         repo.saveDelta(p.id, next, now)
+        fullyRead += p.id
         log.info("Vollständiger Abgleich für {}: {} Termine", p.name, seen.size)
     }
 
-    private suspend fun apply(p: PersonRow, item: JsonObject, seen: MutableSet<String>?) {
-        val id = item.str("id") ?: return
-        val removed = item.containsKey("@removed")
-        val cancelled = item["isCancelled"]?.jsonPrimitive?.booleanOrNull == true
-        if (removed || cancelled) {
-            repo.deleteSyncedByGraphIds(p.id, listOf(id))
-            return
+    /**
+     * Übernimmt gelesene Termine und liefert die Outlook-IDs, die es dort gibt.
+     *
+     * Bei Terminserien schickt Microsoft in der Delta-Abfrage zu den einzelnen Terminen oft nur Beginn und
+     * Ende; Titel, Ort usw. stehen nur an der Serie selbst. Die fehlenden Angaben werden von dort ergänzt.
+     * Die Serie ist nur die Vorlage und kein eigener Termin.
+     */
+    private suspend fun applyAll(g: GraphClient, p: PersonRow, user: String, items: List<JsonObject>): Set<String> {
+        val masters = HashMap<String, JsonObject?>()
+        items.filter { it.str("type") == SERIES_MASTER }.forEach { m -> m.str("id")?.let { masters[it] = m } }
+        val seen = mutableSetOf<String>()
+        var completed = 0
+        for (item in items) {
+            val id = item.str("id") ?: continue
+            if (item.containsKey("@removed") || item.str("type") == SERIES_MASTER) {
+                repo.deleteSyncedByGraphIds(p.id, listOf(id))
+                continue
+            }
+            var full = item
+            if (!item.containsKey("subject")) {
+                val masterId = item.str("seriesMasterId")
+                if (masterId != null && masterId !in masters) masters[masterId] = g.getEvent(user, masterId)
+                val source = masterId?.let { masters[it] } ?: g.getEvent(user, id)
+                if (source != null) {
+                    full = JsonObject(source + item)
+                    completed++
+                }
+            }
+            if (full["isCancelled"]?.jsonPrimitive?.booleanOrNull == true) {
+                repo.deleteSyncedByGraphIds(p.id, listOf(id))
+                continue
+            }
+            val ev = parseGraphEvent(full) ?: continue
+            seen += id
+            repo.upsertFromGraph(p.id, ev)
         }
-        val ev = parseGraphEvent(item) ?: return
-        seen?.add(id)
-        repo.upsertFromGraph(p.id, ev)
+        if (completed > 0) log.info("{} Serientermine für {} ergänzt", completed, p.name)
+        return seen
     }
 
     internal fun parseGraphEvent(o: JsonObject): GraphEvent? {
@@ -234,7 +279,7 @@ class SyncService(
             start = start,
             end = end,
             allDay = allDay,
-            recurring = type == "occurrence" || type == "exception",
+            recurring = type == "occurrence" || type == "exception" || o.str("seriesMasterId") != null,
         )
     }
 

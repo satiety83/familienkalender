@@ -47,7 +47,7 @@ class GraphClient(private val cfg: Config) {
             "grant_type" to "client_credentials",
         ).joinToString("&") { (k, v) -> "${enc(k)}=${enc(v)}" }
 
-        val req = HttpRequest.newBuilder(URI.create("https://login.microsoftonline.com/${enc(cfg.tenantId!!)}/oauth2/v2.0/token"))
+        val req = HttpRequest.newBuilder(URI.create("${cfg.loginBaseUrl}/${enc(cfg.tenantId!!)}/oauth2/v2.0/token"))
             .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form))
@@ -111,7 +111,7 @@ class GraphClient(private val cfg: Config) {
         }
     }.getOrElse { body.take(300) }
 
-    private fun userBase(user: String) = "https://graph.microsoft.com/v1.0/users/${enc(user)}"
+    private fun userBase(user: String) = "${cfg.graphBaseUrl}/users/${enc(user)}"
 
     /** Legt einen Termin im Standardkalender an. Liefert (id, changeKey). */
     suspend fun createEvent(user: String, body: JsonObject): Pair<String, String?> {
@@ -127,6 +127,12 @@ class GraphClient(private val cfg: Config) {
     }
 
     data class UpdateOutcome(val found: Boolean, val changeKey: String?)
+
+    /** Liest einen einzelnen Termin (auch die Vorlage einer Serie). null, wenn es ihn nicht gibt. */
+    suspend fun getEvent(user: String, id: String): JsonObject? {
+        val resp = send("GET", "${userBase(user)}/events/${enc(id)}", prefer = "outlook.timezone=\"UTC\"")
+        return if (resp.statusCode() == 404) null else resp.ensureOk("Termin lesen")
+    }
 
     suspend fun deleteEvent(user: String, id: String) {
         val resp = send("DELETE", "${userBase(user)}/events/${enc(id)}")
