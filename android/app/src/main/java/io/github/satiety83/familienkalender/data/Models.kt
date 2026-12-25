@@ -14,6 +14,18 @@ data class Person(
     val sortOrder: Int = 0,
 )
 
+/** Wiederholung einer Terminserie. */
+@Serializable
+data class Recurrence(
+    /** DAILY, WEEKLY, MONTHLY oder YEARLY */
+    val freq: String,
+    val interval: Int = 1,
+    /** Nur wöchentlich: 1 = Montag … 7 = Sonntag */
+    val weekdays: List<Int> = emptyList(),
+    /** Letzter Tag (JJJJ-MM-TT), null = ohne Ende */
+    val until: String? = null,
+)
+
 @Serializable
 data class Event(
     val id: String? = null,
@@ -30,8 +42,14 @@ data class Event(
     val groupId: String? = null,
     /** Alle Personen des Termins (beim Speichern: für wen). Leer = nur [personId]. */
     val personIds: List<String> = emptyList(),
+    /** Beim Anlegen/Ändern: macht aus dem Termin eine Serie. Gelesen nur bei der ganzen Serie. */
+    val recurrence: Recurrence? = null,
+    /** Wiederholung wurde in Outlook festgelegt und lässt sich hier nicht darstellen. */
+    val recurrenceFixed: Boolean = false,
     /** Nur in der App: für welche Personen diese Karte steht (gleiche Kopien zusammengefasst). */
     @kotlinx.serialization.Transient val shownFor: List<String> = emptyList(),
+    /** Nur in der App: steht für die ganze Serie, nicht für einen einzelnen Termin. */
+    @kotlinx.serialization.Transient val wholeSeries: Boolean = false,
 ) {
     val members: List<String> get() = personIds.ifEmpty { listOf(personId) }
     val displayPersons: List<String> get() = shownFor.ifEmpty { listOf(personId) }

@@ -51,9 +51,11 @@ class Repo(private val db: Db) {
                 id, SYNCED, PENDING_DELETE,
             )
             c.exec(
-                "UPDATE events SET graph_id = NULL, change_key = NULL, body_dirty = FALSE, sync_state = ?, rev = ? WHERE person_id = ?",
+                "UPDATE events SET graph_id = NULL, change_key = NULL, master_id = NULL, is_recurring = FALSE, body_dirty = FALSE, sync_state = ?, rev = ? WHERE person_id = ? AND series_id IS NULL",
                 if (p.email != null) PENDING_CREATE else LOCAL, c.nextRev(), id,
             )
+            // Outlook-Serien gehören zum alten Konto; selbst ausgerechnete wandern beim nächsten Abgleich nach Outlook.
+            c.exec("DELETE FROM series WHERE person_id = ? AND graph_id IS NOT NULL", id)
             c.exec("DELETE FROM sync_state WHERE person_id = ?", id)
             // Andere Adresse = anderes Konto: angemeldete Geräte müssen sich neu anmelden.
             c.exec("DELETE FROM devices WHERE person_id = ?", id)
@@ -218,28 +220,38 @@ class Repo(private val db: Db) {
         if (c.exec("DELETE FROM events WHERE id = ?", id) > 0) c.nextRev()
     }
 
-    suspend fun upsertFromGraph(personId: UUID, g: GraphEvent) = db.tx { c ->
+    /** [regroup]: Verbindung zu den Kopien anderer Personen auch bei schon bekannten Terminen neu setzen. */
+    suspend fun upsertFromGraph(personId: UUID, g: GraphEvent, regroup: Boolean = false) = db.tx { c ->
         val existing = c.query("SELECT * FROM events WHERE person_id = ? AND graph_id = ?", personId, g.id) { it.toEvent() }
             .firstOrNull()
+        val group = if ((existing == null || regroup) && g.masterId != null && g.seriesDay != null) {
+            c.query("SELECT group_id FROM series WHERE person_id = ? AND graph_id = ?", personId, g.masterId) { it.getObject(1, UUID::class.java) }
+                .firstOrNull()?.let { occurrenceGroup(it, g.seriesDay) }
+        } else null
+        if (existing != null && group != null && group != existing.groupId) {
+            c.exec("UPDATE events SET group_id = ?, rev = ? WHERE id = ?", group, c.nextRev(), existing.id)
+        }
         when {
             existing == null -> c.exec(
+
                 """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, graph_id,
-                   change_key, is_recurring, sync_state, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   change_key, is_recurring, sync_state, master_id, group_id, rev)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
                 UUID.randomUUID(), personId, g.title, g.location, g.notes, g.start, g.end, g.allDay, g.id,
-                g.changeKey, g.recurring, SYNCED, c.nextRev(),
+                g.changeKey, g.recurring, SYNCED, g.masterId, group, c.nextRev(),
             )
             // Lokale Änderungen haben Vorrang, bis sie hochgeladen sind.
             existing.syncState != SYNCED -> Unit
             existing.changeKey == null || existing.changeKey != g.changeKey || existing.differsFrom(g) -> c.exec(
                 """UPDATE events SET title = ?, location = ?, notes = ?, start_at = ?, end_at = ?, all_day = ?,
-                   change_key = ?, is_recurring = ?, rev = ? WHERE id = ?""",
-                g.title, g.location, g.notes, g.start, g.end, g.allDay, g.changeKey, g.recurring, c.nextRev(), existing.id,
+                   change_key = ?, is_recurring = ?, master_id = ?, rev = ? WHERE id = ?""",
+                g.title, g.location, g.notes, g.start, g.end, g.allDay, g.changeKey, g.recurring, g.masterId, c.nextRev(), existing.id,
             )
         }
     }
 
     private fun EventRow.differsFrom(g: GraphEvent) =
-        title != g.title || location != g.location || notes != g.notes || start != g.start || end != g.end || allDay != g.allDay
+        title != g.title || location != g.location || notes != g.notes || start != g.start || end != g.end || allDay != g.allDay || masterId != g.masterId
 
     suspend fun deleteSyncedByGraphIds(personId: UUID, graphIds: Collection<String>) {
         if (graphIds.isEmpty()) return

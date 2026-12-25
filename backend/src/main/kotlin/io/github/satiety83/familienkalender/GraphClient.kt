@@ -139,6 +139,19 @@ class GraphClient(private val cfg: Config) {
         if (resp.statusCode() != 404) resp.ensureOk("Termin löschen")
     }
 
+    /** Alle Termine einer Serie im Zeitfenster. */
+    suspend fun instances(user: String, masterId: String, from: Instant, to: Instant): List<JsonObject> {
+        var url: String? = "${userBase(user)}/events/${enc(masterId)}/instances" +
+            "?startDateTime=${enc(from.toString())}&endDateTime=${enc(to.toString())}&%24top=250"
+        val out = mutableListOf<JsonObject>()
+        while (url != null) {
+            val o = send("GET", url, prefer = "outlook.timezone=\"UTC\"").ensureOk("Serie lesen")
+            o["value"]?.jsonArray?.forEach { out += it.jsonObject }
+            url = o.str("@odata.nextLink")
+        }
+        return out
+    }
+
     /** Startet eine neue Delta-Abfrage über ein Zeitfenster. Liefert den deltaLink für die nächste Runde. */
     suspend fun calendarViewDelta(user: String, from: Instant, to: Instant, onPage: suspend (List<JsonObject>) -> Unit): String {
         val url = "${userBase(user)}/calendarView/delta?startDateTime=${enc(from.toString())}&endDateTime=${enc(to.toString())}"

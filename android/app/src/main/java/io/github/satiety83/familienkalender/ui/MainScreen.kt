@@ -50,15 +50,21 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
     val mode = s.mode ?: if (isTablet) ViewMode.WEEK else ViewMode.AGENDA
     var editing by remember { mutableStateOf<Event?>(null) }
 
+    /** Serientermin angetippt: einzelner Termin oder ganze Serie? */
+    var askSeries by remember { mutableStateOf<Event?>(null) }
     var choosing by remember { mutableStateOf<List<Event>?>(null) }
+
+    fun edit(e: Event) {
+        if (e.recurring) { vm.clearError(); askSeries = e } else editing = e
+    }
 
     /** Steht eine Karte für mehrere einzelne Termine, erst fragen, wessen Termin gemeint ist. */
     fun open(events: List<Event>) {
-        if (events.size == 1) editing = events.first() else choosing = events
+        if (events.size == 1) edit(events.first()) else choosing = events
     }
 
     fun newEvent(day: LocalDate, personId: String? = null) {
-        val pid = personId ?: s.visiblePersons.firstOrNull()?.id ?: s.persons.firstOrNull()?.id ?: return
+        val pid = personId ?: s.mePersonId?.takeIf { it in s.personById } ?: s.visiblePersons.firstOrNull()?.id ?: s.persons.firstOrNull()?.id ?: return
         editing = newEventDraft(day, pid)
     }
 
@@ -109,7 +115,18 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
             events = events,
             persons = s.personById,
             onDismiss = { choosing = null },
-            onChoose = { choosing = null; editing = it },
+            onChoose = { choosing = null; edit(it) },
+        )
+    }
+
+    askSeries?.let { ev ->
+        SeriesDialog(
+            event = ev,
+            busy = s.busy,
+            error = s.error,
+            onDismiss = { askSeries = null },
+            onOne = { askSeries = null; editing = ev },
+            onAll = { vm.loadSeries(ev) { askSeries = null; editing = it } },
         )
     }
 
@@ -120,9 +137,32 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
             busy = s.busy,
             onDismiss = { editing = null },
             onSave = { vm.saveEvent(it) { editing = null } },
-            onDelete = { id -> vm.deleteEvent(id) { editing = null } },
+            onDelete = { vm.deleteEvent(ev) { editing = null } },
+            error = s.error,
         )
     }
+}
+
+/** Bei Serienterminen: nur diesen einen oder die ganze Serie bearbeiten? */
+@Composable
+private fun SeriesDialog(event: Event, busy: Boolean, error: String?, onDismiss: () -> Unit, onOne: () -> Unit, onAll: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("„${event.title.trim()}“ ist ein Serientermin") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Was möchtest du öffnen?")
+                Button(onClick = onOne, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Nur diesen Termin (${event.startAt().toLocalDate().format(dateFmt)})")
+                }
+                OutlinedButton(onClick = onAll, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (busy) "Lade Serie …" else "Die ganze Serie")
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 /** Auswahl, wessen Termin hinter einer zusammengefassten Karte geöffnet wird. */

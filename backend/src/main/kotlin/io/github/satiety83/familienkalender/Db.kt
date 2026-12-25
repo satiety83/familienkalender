@@ -67,7 +67,32 @@ private val SCHEMA = """
         token_hash   TEXT NOT NULL UNIQUE,
         created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
         last_seen    TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
+    );
+
+    -- Terminserien aus der App. Mit graph_id liegt die Serie in Outlook, sonst rechnet der Server die Termine aus.
+    CREATE TABLE IF NOT EXISTS series (
+        id             UUID PRIMARY KEY,
+        person_id      UUID NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        group_id       UUID NOT NULL,
+        graph_id       TEXT,
+        title          TEXT NOT NULL,
+        location       TEXT,
+        notes          TEXT,
+        start_local    TIMESTAMP NOT NULL,
+        end_local      TIMESTAMP NOT NULL,
+        all_day        BOOLEAN NOT NULL,
+        freq           TEXT,
+        every          INT NOT NULL DEFAULT 1,
+        weekdays       TEXT NOT NULL DEFAULT '',
+        until          DATE,
+        expanded_until DATE
+    );
+    CREATE INDEX IF NOT EXISTS series_group_idx ON series(group_id);
+
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id UUID REFERENCES series(id) ON DELETE CASCADE;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS master_id TEXT;
+    CREATE INDEX IF NOT EXISTS events_series_idx ON events(series_id) WHERE series_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS events_master_idx ON events(person_id, master_id) WHERE master_id IS NOT NULL
 """.trimIndent()
 
 class Db(cfg: Config) {
@@ -155,6 +180,8 @@ internal fun ResultSet.toEvent() = EventRow(
     bodyDirty = getBoolean("body_dirty"),
     rev = getLong("rev"),
     groupId = getObject("group_id", UUID::class.java),
+    seriesId = getObject("series_id", UUID::class.java),
+    masterId = getString("master_id"),
 )
 
 internal fun ResultSet.toSyncState() = SyncStateRow(

@@ -220,9 +220,32 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveEvent(e: Event, onDone: () -> Unit) =
-        action({ if (e.id == null) it.createEvent(e) else it.updateEvent(e) }, onDone)
+        action({
+            when {
+                e.id == null -> it.createEvent(e)
+                e.wholeSeries -> it.updateSeries(e)
+                else -> it.updateEvent(e)
+            }
+        }, onDone)
 
-    fun deleteEvent(id: String, onDone: () -> Unit) = action({ it.deleteEvent(id) }, onDone)
+    fun deleteEvent(e: Event, onDone: () -> Unit) =
+        action({ e.id?.let { id -> if (e.wholeSeries) it.deleteSeries(id) else it.deleteEvent(id) } }, onDone)
+
+    /** Lädt die ganze Serie zum Bearbeiten. */
+    fun loadSeries(e: Event, onLoaded: (Event) -> Unit) {
+        val a = api ?: return
+        val id = e.id ?: return
+        viewModelScope.launch {
+            ui = ui.copy(busy = true, error = null)
+            try {
+                val s = a.series(id)
+                ui = ui.copy(busy = false)
+                onLoaded(s)
+            } catch (ex: Exception) {
+                ui = ui.copy(busy = false, error = ex.userMessage())
+            }
+        }
+    }
 
     fun savePerson(p: Person, onDone: () -> Unit) =
         action({ if (p.id == null) it.createPerson(p) else it.updatePerson(p) }, { onDone(); if (p.email.isNullOrBlank()) loadStatus() else watchSync() })

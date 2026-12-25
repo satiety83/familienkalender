@@ -34,6 +34,22 @@ data class EventDto(
     val groupId: String? = null,
     /** Beim Anlegen/Ändern: alle Personen des Termins. Leer = nur [personId]. */
     val personIds: List<String> = emptyList(),
+    /** Wiederholung: beim Anlegen/Ändern macht sie aus dem Termin eine Serie; gelesen nur unter /series. */
+    val recurrence: RecurrenceDto? = null,
+    /** Die Wiederholung wurde in Outlook festgelegt und lässt sich in der App nicht darstellen. */
+    val recurrenceFixed: Boolean = false,
+)
+
+@Serializable
+data class RecurrenceDto(
+    /** DAILY, WEEKLY, MONTHLY oder YEARLY */
+    val freq: String,
+    /** Alle wie viele Tage/Wochen/Monate/Jahre */
+    val interval: Int = 1,
+    /** Nur wöchentlich: 1 = Montag … 7 = Sonntag. Leer = Wochentag des Beginns. */
+    val weekdays: List<Int> = emptyList(),
+    /** Letzter Tag (JJJJ-MM-TT, einschließlich). null = ohne Ende. */
+    val until: String? = null,
 )
 
 @Serializable
@@ -123,6 +139,10 @@ data class EventRow(
     val bodyDirty: Boolean,
     val rev: Long,
     val groupId: UUID? = null,
+    /** Serie, die der Server selbst ausrechnet. */
+    val seriesId: UUID? = null,
+    /** Outlook-Kennung der Serie, zu der der Termin gehört. */
+    val masterId: String? = null,
 ) {
     fun toDto() = EventDto(
         id = id.toString(),
@@ -160,6 +180,9 @@ data class GraphEvent(
     val end: Instant,
     val allDay: Boolean,
     val recurring: Boolean,
+    val masterId: String? = null,
+    /** Ursprünglicher Tag in der Serie (auch wenn der Termin verschoben wurde). */
+    val seriesDay: java.time.LocalDate? = null,
 )
 
 data class SyncStateRow(

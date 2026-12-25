@@ -46,6 +46,9 @@ class SyncService(
     /** Wie oft ein vollständiger Abgleich das Zeitfenster neu aufbaut. */
     private val fullSyncEvery = Duration.ofHours(12)
 
+    /** Läuft vor dem Hochladen der Termine einer Person (Serien). */
+    var beforePush: suspend (PersonRow) -> Unit = {}
+
     /** Abgleich angefordert, aber noch nicht begonnen. */
     @Volatile
     var requested = false
@@ -96,6 +99,7 @@ class SyncService(
             for (p in persons) {
                 val user = p.email ?: continue
                 try {
+                    beforePush(p)
                     push(g, p, user)
                     pull(g, p, user)
                     repo.setSyncResult(p.id, null)
@@ -203,9 +207,7 @@ class SyncService(
             }
         }
 
-        val today = LocalDate.now(cfg.familyZone)
-        val from = today.minusDays(cfg.pastDays).atStartOfDay(cfg.familyZone).toInstant()
-        val to = today.plusDays(cfg.futureDays).atStartOfDay(cfg.familyZone).toInstant()
+        val (from, to) = window()
         val items = mutableListOf<JsonObject>()
         val next = g.calendarViewDelta(user, from, to) { items += it }
         val seen = applyAll(g, p, user, items)
@@ -215,6 +217,23 @@ class SyncService(
         repo.saveDelta(p.id, next, now)
         fullyRead += p.id
         log.info("Vollständiger Abgleich für {}: {} Termine", p.name, seen.size)
+    }
+
+    private fun window(): Pair<Instant, Instant> {
+        val today = LocalDate.now(cfg.familyZone)
+        return today.minusDays(cfg.pastDays).atStartOfDay(cfg.familyZone).toInstant() to
+            today.plusDays(cfg.futureDays).atStartOfDay(cfg.familyZone).toInstant()
+    }
+
+    /** Liest nur die Termine einer Serie und liefert ihre Outlook-IDs. */
+    suspend fun readSeries(p: PersonRow, masterId: String): Set<String> {
+        val g = graph ?: return emptySet()
+        val (from, to) = window()
+        val events = g.instances(p.email ?: return emptySet(), masterId, from, to)
+            .filter { it["isCancelled"]?.jsonPrimitive?.booleanOrNull != true }
+            .mapNotNull { parseGraphEvent(it)?.copy(masterId = masterId) }
+        events.forEach { repo.upsertFromGraph(p.id, it, regroup = true) }
+        return events.map { it.id }.toSet()
     }
 
     /**
@@ -270,6 +289,9 @@ class SyncService(
         }
         if (end.isBefore(start)) end = start
         val type = o.str("type")
+        val masterId = o.str("seriesMasterId")
+        val original = o.str("originalStart")?.let { s -> runCatching { java.time.OffsetDateTime.parse(s).toInstant() }.getOrNull() }
+            ?.let { if (allDay) roundToDay(it) else it }
         return GraphEvent(
             id = id,
             changeKey = o.str("changeKey"),
@@ -279,7 +301,9 @@ class SyncService(
             start = start,
             end = end,
             allDay = allDay,
-            recurring = type == "occurrence" || type == "exception" || o.str("seriesMasterId") != null,
+            recurring = type == "occurrence" || type == "exception" || masterId != null,
+            masterId = masterId,
+            seriesDay = masterId?.let { (original ?: start).atZone(cfg.familyZone).toLocalDate() },
         )
     }
 

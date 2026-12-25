@@ -72,7 +72,8 @@ fun EventEditorDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onSave: (Event) -> Unit,
-    onDelete: (String) -> Unit,
+    onDelete: () -> Unit,
+    error: String? = null,
 ) {
     val zone = ZoneId.systemDefault()
     val s0 = event.startAt(zone)
@@ -91,6 +92,7 @@ fun EventEditorDialog(
     var endTime by remember { mutableStateOf(e0.toLocalTime().withSecond(0).withNano(0)) }
     var location by remember { mutableStateOf(event.location ?: "") }
     var notes by remember { mutableStateOf(event.notes ?: "") }
+    var recurrence by remember { mutableStateOf(event.recurrence) }
 
     var picker by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -98,6 +100,7 @@ fun EventEditorDialog(
     fun startDateTime() = ZonedDateTime.of(startDate, startTime, zone)
     fun endDateTime() = ZonedDateTime.of(endDate, endTime, zone)
     val invalid = !allDay && endDateTime().isBefore(startDateTime())
+    val untilTooEarly = recurrence?.until?.let { LocalDate.parse(it) < startDate } == true
 
     fun build(): Event {
         val (s, e) = if (allDay) {
@@ -115,6 +118,7 @@ fun EventEditorDialog(
             end = e.toInstant().toString(),
             location = location.trim().ifEmpty { null },
             notes = notes.trim().ifEmpty { null },
+            recurrence = recurrence,
         )
     }
 
@@ -128,7 +132,11 @@ fun EventEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    if (event.id == null) "Neuer Termin" else "Termin bearbeiten",
+                    when {
+                        event.id == null -> "Neuer Termin"
+                        event.wholeSeries -> "Ganze Serie bearbeiten"
+                        else -> "Termin bearbeiten"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 OutlinedTextField(
@@ -180,7 +188,7 @@ fun EventEditorDialog(
                 }
 
                 DateTimeRow(
-                    label = "Beginn",
+                    label = if (event.wholeSeries) "Erster" else "Beginn",
                     date = startDate,
                     time = startTime.takeUnless { allDay },
                     onDate = { picker = "startDate" },
@@ -195,6 +203,17 @@ fun EventEditorDialog(
                 )
                 if (invalid) {
                     Text("Das Ende liegt vor dem Beginn.", color = MaterialTheme.colorScheme.error)
+                }
+
+                if (event.wholeSeries && event.recurrenceFixed) {
+                    Text(
+                        "↻ Diese Wiederholung wurde in Outlook festgelegt. Tag und Rhythmus lassen sich nur dort ändern.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (event.wholeSeries || !event.recurring) {
+                    RecurrenceFields(recurrence, startDate, allowNone = !event.wholeSeries) { recurrence = it }
+                    if (untilTooEarly) Text("Die Serie endet, bevor sie beginnt.", color = MaterialTheme.colorScheme.error)
                 }
 
                 OutlinedTextField(
@@ -213,11 +232,15 @@ fun EventEditorDialog(
                 )
                 if (event.recurring) {
                     Text(
-                        "↻ Teil einer Terminserie: Änderungen gelten nur für diesen einen Termin.",
+                        if (event.wholeSeries) "↻ Änderungen gelten für alle Termine der Serie, auch für vergangene. Änderst du Zeit oder " +
+                            "Rhythmus, gehen einzeln verschobene oder gelöschte Termine der Serie verloren."
+                        else "↻ Teil einer Terminserie: Änderungen gelten nur für diesen einen Termin.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (event.id != null) {
@@ -230,7 +253,7 @@ fun EventEditorDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { onSave(build()) },
-                        enabled = !busy && title.isNotBlank() && !invalid,
+                        enabled = !busy && title.isNotBlank() && !invalid && !untilTooEarly,
                     ) { Text("Speichern") }
                 }
             }
@@ -240,6 +263,10 @@ fun EventEditorDialog(
     when (picker) {
         "startDate" -> DatePickDialog(startDate, { picker = null }) { d ->
             val shift = Duration.between(startDate.atStartOfDay(), d.atStartOfDay()).toDays()
+            // Wiederholt sich der Termin nur am Wochentag des Beginns, wandert der mit.
+            recurrence?.let { r ->
+                if (r.weekdays == listOf(startDate.dayOfWeek.value)) recurrence = r.copy(weekdays = listOf(d.dayOfWeek.value))
+            }
             startDate = d
             endDate = endDate.plusDays(shift)
         }
@@ -257,10 +284,15 @@ fun EventEditorDialog(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Termin löschen?") },
-            text = { Text("„${event.title}“ wird gelöscht, auch im Outlook-Kalender.") },
+            title = { Text(if (event.wholeSeries) "Ganze Serie löschen?" else "Termin löschen?") },
+            text = {
+                Text(
+                    if (event.wholeSeries) "Alle Termine von „${event.title}“ werden gelöscht, auch die vergangenen und auch im Outlook-Kalender."
+                    else "„${event.title}“ wird gelöscht, auch im Outlook-Kalender."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; event.id?.let(onDelete) }) {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) {
                     Text("Löschen", color = MaterialTheme.colorScheme.error)
                 }
             },

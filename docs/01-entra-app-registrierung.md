@@ -102,7 +102,8 @@ Handy deshalb auch `FAMILY_TOKEN` ändern.
 - Termine aus der App landen im **Standardkalender** der Person in Outlook.
 - Termine für mehrere Personen werden in den Kalender **jeder** gewählten Person eingetragen (eine Kopie pro Person). Ändert jemand seine Kopie direkt in Outlook, gilt das nur für diese Kopie; Ändern oder Löschen in der App wirkt auf alle.
 - Termine aus Outlook erscheinen in der App, und zwar für 60 Tage zurück und 400 Tage voraus.
-- Serientermine werden als einzelne Termine angezeigt. Eine Änderung in der App betrifft nur diesen einen Termin.
+- Serientermine lassen sich in der App anlegen, einzeln oder als ganze Serie ändern und löschen. Personen mit Microsoft-Konto bekommen eine echte Outlook-Serie, für alle anderen führt der Server die Serie selbst.
+- Besondere Wiederholungen aus Outlook (z. B. „jeden 2. Dienstag im Monat“) zeigt die App an; Tag und Rhythmus lassen sich nur in Outlook ändern.
 - Lange Notizen aus Outlook (z. B. Teams-Einladungen) werden als Text übernommen. Die Formatierung in Outlook
   bleibt erhalten, solange du die Notizen in der App nicht änderst.
 - Wird eine Person aus der App gelöscht, bleiben ihre Outlook-Termine unberührt.

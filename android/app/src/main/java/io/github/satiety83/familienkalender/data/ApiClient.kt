@@ -76,6 +76,11 @@ class ApiClient(baseUrl: String, private val token: String) {
     suspend fun createEvent(e: Event): Event = json.decodeFromString(request("POST", "/api/events", json.encodeToString(e)))
     suspend fun updateEvent(e: Event): Event = json.decodeFromString(request("PUT", "/api/events/${e.id}", json.encodeToString(e)))
     suspend fun deleteEvent(id: String) { request("DELETE", "/api/events/$id") }
+
+    /** Die ganze Serie, zu der der Termin gehört. */
+    suspend fun series(id: String): Event = json.decodeFromString<Event>(request("GET", "/api/events/$id/series")).copy(wholeSeries = true)
+    suspend fun updateSeries(e: Event) { request("PUT", "/api/events/${e.id}/series", json.encodeToString(e)) }
+    suspend fun deleteSeries(id: String) { request("DELETE", "/api/events/$id/series") }
 }
 
 /** Verständliche Fehlermeldung für die Anzeige. */

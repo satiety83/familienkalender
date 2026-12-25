@@ -37,7 +37,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.5.0"
+const val VERSION = "0.6.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -48,15 +48,16 @@ fun main() {
     val repo = Repo(db)
     val graph = if (cfg.graphConfigured) GraphClient(cfg) else null
     val sync = SyncService(repo, graph, cfg)
+    val series = SeriesService(repo, SeriesRepo(db, cfg.familyZone), graph, sync, cfg)
     val app = AppReleases(cfg.appDir, cfg.appReleaseRepo, Duration.ofMinutes(cfg.appReleaseCheckMinutes))
 
     log.info("Familienkalender {} startet auf Port {} (Microsoft 365: {})", VERSION, cfg.port, if (graph != null) "an" else "aus")
     embeddedServer(Netty, port = cfg.port, host = "0.0.0.0") {
-        module(cfg, repo, sync, app)
+        module(cfg, repo, sync, series, app)
     }.start(wait = true)
 }
 
-fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppReleases) {
+fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: SeriesService, app: AppReleases) {
     install(ContentNegotiation) {
         json(Json {
             ignoreUnknownKeys = true
@@ -73,6 +74,10 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
         exception<NotFound> { call, e -> call.respond(HttpStatusCode.NotFound, ErrorDto(e.message ?: "Nicht gefunden")) }
         exception<io.ktor.server.plugins.BadRequestException> { call, e ->
             call.respond(HttpStatusCode.BadRequest, ErrorDto("Ungültige Anfrage: ${e.cause?.message ?: e.message}"))
+        }
+        exception<GraphException> { call, e ->
+            log.warn("Outlook hat abgelehnt: {}", e.message)
+            call.respond(HttpStatusCode.BadGateway, ErrorDto("Outlook hat das nicht angenommen: ${e.message}"))
         }
         exception<Throwable> { call, e ->
             log.error("Fehler bei {}", call.request.uri, e)
@@ -93,6 +98,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
     }
 
     sync.start(this)
+    series.start(this)
     app.start(this)
 
     routing {
@@ -152,15 +158,44 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
                 }
                 post("/events") {
                     val dto = call.receive<EventDto>()
-                    val created = repo.createEvent(dto.persons(repo), dto.toInput(cfg))
-                    sync.requestSync()
-                    call.respond(HttpStatusCode.Created, created.toDto())
+                    val persons = dto.persons(repo)
+                    if (dto.recurrence != null) {
+                        series.create(persons, dto.toSeries(cfg))
+                        call.respond(HttpStatusCode.Created, dto)
+                    } else {
+                        val created = repo.createEvent(persons, dto.toInput(cfg))
+                        sync.requestSync()
+                        call.respond(HttpStatusCode.Created, created.toDto())
+                    }
                 }
                 put("/events/{id}") {
                     val dto = call.receive<EventDto>()
-                    val updated = repo.updateEvent(call.uuidParam(), dto.persons(repo), dto.toInput(cfg))
-                    sync.requestSync()
-                    call.respond(updated.toDto())
+                    val id = call.uuidParam()
+                    val persons = dto.persons(repo)
+                    if (dto.recurrence != null) {
+                        // Aus dem einzelnen Termin wird eine Serie.
+                        val old = repo.getEvent(id) ?: throw NotFound("Termin nicht gefunden")
+                        if (old.recurring) throw BadRequest("Der Termin gehört schon zu einer Serie")
+                        series.create(persons, dto.toSeries(cfg))
+                        repo.deleteEvent(id)
+                        sync.requestSync()
+                        call.respond(dto)
+                    } else {
+                        val updated = repo.updateEvent(id, persons, dto.toInput(cfg))
+                        sync.requestSync()
+                        call.respond(updated.toDto())
+                    }
+                }
+                // Ganze Serie, erreichbar über jeden ihrer Termine
+                get("/events/{id}/series") { call.respond(series.load(call.uuidParam())) }
+                put("/events/{id}/series") {
+                    val dto = call.receive<EventDto>()
+                    series.update(call.uuidParam(), dto.persons(repo), dto.toSeries(cfg))
+                    call.respond(HttpStatusCode.NoContent)
+                }
+                delete("/events/{id}/series") {
+                    series.delete(call.uuidParam())
+                    call.respond(HttpStatusCode.NoContent)
                 }
                 delete("/events/{id}") {
                     repo.deleteEvent(call.uuidParam())
@@ -208,6 +243,15 @@ private fun EventDto.toInput(cfg: Config): EventInput {
         start = s,
         end = e,
         allDay = allDay,
+    )
+}
+
+private fun EventDto.toSeries(cfg: Config): SeriesContent {
+    val i = toInput(cfg)
+    val start = i.start.atZone(cfg.familyZone).toLocalDateTime()
+    return SeriesContent(
+        i.title, i.location, i.notes, start, i.end.atZone(cfg.familyZone).toLocalDateTime(), i.allDay,
+        recurrence?.toRule(start.toLocalDate()),
     )
 }
 
