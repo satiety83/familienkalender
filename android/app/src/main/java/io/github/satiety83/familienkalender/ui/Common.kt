@@ -150,13 +150,8 @@ fun PersonAvatar(person: Person, size: Dp = 36.dp) {
     }
 }
 
-/** Regenbogen für Termine, die mehrere Personen gemeinsam haben. */
-private val RAINBOW = listOf(
-    Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835), Color(0xFF43A047), Color(0xFF1E88E5), Color(0xFF8E24AA),
-)
-
 /**
- * Eine Karte der Tagesansicht. Bei mehreren Personen in Regenbogenfarben mit allen Namen;
+ * Eine Karte der Tagesansicht. Bei mehreren Personen mit einem Verlauf aus deren Farben und allen Namen;
  * haben sie unterschiedliche Zeiten, steht die Zeit bei jedem Namen.
  *
  * [events]: die Termine hinter der Karte, [people]: alle Personen, die ihn haben.
@@ -173,14 +168,15 @@ fun EventCard(
     val event = events.first()
     val shared = people.size > 1
     val color = people.firstOrNull()?.color.toColor()
+    val colors = people.map { it.color.toColor() }
     val sameTime = events.distinctBy { Triple(it.startAt().toInstant(), it.endAt().toInstant(), it.allDay) }.size == 1
     val whole = if (sameTime) event else event.copy(
         start = events.minOf { it.startAt().toInstant() }.toString(),
         end = events.maxOf { it.endAt().toInstant() }.toString(),
         allDay = events.any { it.allDay },
     )
-    val background = if (shared) Brush.horizontalGradient(RAINBOW.map { it.copy(alpha = 0.24f) }) else SolidColor(color.copy(alpha = 0.16f))
-    val stripe = if (shared) Brush.verticalGradient(RAINBOW) else SolidColor(color)
+    val background = if (shared) Brush.horizontalGradient(colors.map { it.copy(alpha = 0.28f) }) else SolidColor(color.copy(alpha = 0.16f))
+    val stripe = if (shared) Brush.verticalGradient(colors) else SolidColor(color)
     Row(
         Modifier
             .fillMaxWidth()
