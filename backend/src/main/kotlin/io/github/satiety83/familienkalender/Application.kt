@@ -33,11 +33,12 @@ import org.slf4j.event.Level
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.6.0"
+const val VERSION = "0.7.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -53,11 +54,11 @@ fun main() {
 
     log.info("Familienkalender {} startet auf Port {} (Microsoft 365: {})", VERSION, cfg.port, if (graph != null) "an" else "aus")
     embeddedServer(Netty, port = cfg.port, host = "0.0.0.0") {
-        module(cfg, repo, sync, series, app)
+        module(cfg, repo, sync, series, BirthdayRepo(db), app)
     }.start(wait = true)
 }
 
-fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: SeriesService, app: AppReleases) {
+fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: SeriesService, birthdays: BirthdayRepo, app: AppReleases) {
     install(ContentNegotiation) {
         json(Json {
             ignoreUnknownKeys = true
@@ -147,6 +148,21 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: Serie
                     call.respond(HttpStatusCode.NoContent)
                 }
 
+                // ----- Geburtstage -----
+                get("/birthdays") { call.respond(birthdays.list()) }
+                post("/birthdays") {
+                    val b = call.receive<BirthdayDto>().validated(LocalDate.now(cfg.familyZone))
+                    call.respond(HttpStatusCode.Created, birthdays.create(b))
+                }
+                put("/birthdays/{id}") {
+                    val b = call.receive<BirthdayDto>().validated(LocalDate.now(cfg.familyZone))
+                    call.respond(birthdays.update(call.uuidParam(), b))
+                }
+                delete("/birthdays/{id}") {
+                    birthdays.delete(call.uuidParam())
+                    call.respond(HttpStatusCode.NoContent)
+                }
+
                 // ----- Termine -----
                 get("/events") {
                     val from = call.request.queryParameters["from"]?.toInstantParam("from")
@@ -155,6 +171,11 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: Serie
                         ?: from.plus(Duration.ofDays(42))
                     if (Duration.between(from, to) > Duration.ofDays(400)) throw BadRequest("Zeitraum zu groß (max. 400 Tage)")
                     call.respond(repo.listEvents(from, to).map { it.toDto() })
+                }
+                get("/events/search") {
+                    val words = call.request.queryParameters["q"].orEmpty().trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    if (words.isEmpty() || words.sumOf { it.length } > 100) throw BadRequest("Suchbegriff fehlt oder ist zu lang")
+                    call.respond(repo.searchEvents(words, Instant.now()))
                 }
                 post("/events") {
                     val dto = call.receive<EventDto>()

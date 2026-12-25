@@ -92,7 +92,15 @@ private val SCHEMA = """
     ALTER TABLE events ADD COLUMN IF NOT EXISTS series_id UUID REFERENCES series(id) ON DELETE CASCADE;
     ALTER TABLE events ADD COLUMN IF NOT EXISTS master_id TEXT;
     CREATE INDEX IF NOT EXISTS events_series_idx ON events(series_id) WHERE series_id IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS events_master_idx ON events(person_id, master_id) WHERE master_id IS NOT NULL
+    CREATE INDEX IF NOT EXISTS events_master_idx ON events(person_id, master_id) WHERE master_id IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS birthdays (
+        id    UUID PRIMARY KEY,
+        name  TEXT NOT NULL,
+        month INT NOT NULL,
+        day   INT NOT NULL,
+        year  INT
+    )
 """.trimIndent()
 
 class Db(cfg: Config) {

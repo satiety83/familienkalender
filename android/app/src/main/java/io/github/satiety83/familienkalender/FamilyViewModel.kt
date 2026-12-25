@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.satiety83.familienkalender.data.ApiClient
 import io.github.satiety83.familienkalender.data.ApiException
+import io.github.satiety83.familienkalender.data.Birthday
 import io.github.satiety83.familienkalender.data.Device
 import io.github.satiety83.familienkalender.data.MicrosoftLogin
 import io.github.satiety83.familienkalender.data.Notifications
@@ -15,11 +16,13 @@ import io.github.satiety83.familienkalender.data.NotifySettings
 import io.github.satiety83.familienkalender.data.Pairing
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
+import io.github.satiety83.familienkalender.data.SearchHit
 import io.github.satiety83.familienkalender.data.SettingsStore
 import io.github.satiety83.familienkalender.data.Status
 import io.github.satiety83.familienkalender.data.AppVersion
 import io.github.satiety83.familienkalender.data.Updater
 import io.github.satiety83.familienkalender.data.userMessage
+import io.github.satiety83.familienkalender.ui.DarkMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,6 +42,7 @@ data class UiState(
     val serverUrl: String = "",
     val persons: List<Person> = emptyList(),
     val events: List<Event> = emptyList(),
+    val birthdays: List<Birthday> = emptyList(),
     val selectedDate: LocalDate = LocalDate.now(),
     val mode: ViewMode? = null,
     val hiddenPersons: Set<String> = emptySet(),
@@ -48,6 +52,7 @@ data class UiState(
     val status: Status? = null,
     val keepScreenOn: Boolean? = null,
     val immersive: Boolean = false,
+    val darkMode: DarkMode = DarkMode.SYSTEM,
     /** Neuere App-Version auf dem Server (null = keine). */
     val update: AppVersion? = null,
     /** Download-Fortschritt 0..1, solange ein Update läuft; sonst null. */
@@ -80,6 +85,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             mode = store.viewMode?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() },
             keepScreenOn = store.keepScreenOn,
             immersive = store.immersive,
+            darkMode = store.darkMode?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() } ?: DarkMode.SYSTEM,
             mePersonId = store.mePersonId,
             hasFamilyCode = store.familyCode.isNotEmpty(),
             notify = store.notify,
@@ -154,9 +160,10 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             val (from, to) = rangeFor(ui.selectedDate)
             val persons = a.persons()
             val events = a.events(from.atStartOfDay(zone).toInstant(), to.atStartOfDay(zone).toInstant())
+            val birthdays = a.birthdays()
             revision = rev
             loadedRange = from to to
-            ui = ui.copy(persons = persons, events = mergeGroups(events, persons), loading = false, error = null)
+            ui = ui.copy(persons = persons, birthdays = birthdays, events = mergeGroups(events, persons), loading = false, error = null)
             if (rev != notifiedRevision && ui.notify.enabled) {
                 notifiedRevision = rev
                 Notifications.update(getApplication(), load = true)
@@ -230,6 +237,14 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteEvent(e: Event, onDone: () -> Unit) =
         action({ e.id?.let { id -> if (e.wholeSeries) it.deleteSeries(id) else it.deleteEvent(id) } }, onDone)
+
+    /** Sucht auf dem Server, damit auch Termine außerhalb der geladenen Wochen gefunden werden. */
+    suspend fun search(q: String): List<SearchHit> = api?.searchEvents(q).orEmpty()
+
+    fun saveBirthday(b: Birthday, onDone: () -> Unit) =
+        action({ if (b.id == null) it.createBirthday(b) else it.updateBirthday(b) }, onDone)
+
+    fun deleteBirthday(b: Birthday, onDone: () -> Unit) = action({ b.id?.let { id -> it.deleteBirthday(id) } }, onDone)
 
     /** Lädt die ganze Serie zum Bearbeiten. */
     fun loadSeries(e: Event, onLoaded: (Event) -> Unit) {
@@ -419,7 +434,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         revision = -1
         notifiedRevision = -1
         ui = ui.copy(mePersonId = null, loginMessage = message, configured = on)
-        if (on) refresh() else ui = ui.copy(persons = emptyList(), events = emptyList(), status = null, devices = emptyList())
+        if (on) refresh() else ui = ui.copy(persons = emptyList(), events = emptyList(), birthdays = emptyList(), status = null, devices = emptyList())
         Notifications.update(getApplication(), load = true)
         if (on) loadStatus()
     }
@@ -500,6 +515,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         ui = ui.copy(keepScreenOn = v)
     }
 
+    fun setDarkMode(v: DarkMode) {
+        store.darkMode = v.name
+        ui = ui.copy(darkMode = v)
+    }
+
     fun setImmersive(v: Boolean) {
         store.immersive = v
         ui = ui.copy(immersive = v)
@@ -521,7 +541,8 @@ internal fun mergeGroups(events: List<Event>, persons: List<Person>): List<Event
         if (g == null) { out += e; continue }
         if (!done.add(g)) continue
         val rows = byGroup.getValue(g)
-        val all = rows.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
+        // Suchtreffer kennen alle Personen der Gruppe, auch wenn deren Kopie kein Treffer ist.
+        val all = rows.flatMap { it.personIds + it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
         rows.groupBy { listOf(it.title, it.start, it.end, it.allDay, it.location) }.values.forEach { same ->
             val shown = same.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
             val first = same.minByOrNull { order[it.personId] ?: Int.MAX_VALUE }!!

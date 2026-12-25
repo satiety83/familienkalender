@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,12 +35,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.satiety83.familienkalender.FamilyViewModel
 import io.github.satiety83.familienkalender.UiState
 import io.github.satiety83.familienkalender.ViewMode
+import io.github.satiety83.familienkalender.data.Birthday
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
 import java.time.DayOfWeek
@@ -54,6 +60,10 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
     var askSeries by remember { mutableStateOf<Event?>(null) }
     var choosing by remember { mutableStateOf<List<Event>?>(null) }
 
+    var searching by remember { mutableStateOf(false) }
+    var birthday by remember { mutableStateOf<Birthday?>(null) }
+    val openBirthday = { b: Birthday -> vm.clearError(); birthday = b }
+
     fun edit(e: Event) {
         if (e.recurring) { vm.clearError(); askSeries = e } else editing = e
     }
@@ -68,9 +78,16 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         editing = newEventDraft(day, pid)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        if (isTablet) TabletHeader(s, mode, vm, onAdd = { newEvent(s.selectedDate) }, onSettings = onSettings)
-        else PhoneHeader(s, mode, vm, onSettings = onSettings)
+    if (searching) SearchView(
+        vm,
+        onClose = { searching = false },
+        onShowDay = { vm.setDate(it); searching = false },
+        onEventClick = ::open,
+        onBirthdayClick = openBirthday,
+    ) else Column(Modifier.fillMaxSize()) {
+        val onSearch = { searching = true }
+        if (isTablet) TabletHeader(s, mode, vm, onAdd = { newEvent(s.selectedDate) }, onSearch = onSearch, onSettings = onSettings)
+        else PhoneHeader(s, mode, vm, onSearch = onSearch, onSettings = onSettings)
 
         if (s.persons.size > 1) PersonFilter(s, vm)
         if (s.loading && s.events.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -87,17 +104,20 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
                         onDayHeaderClick = { vm.setDate(it); vm.setMode(ViewMode.DAY) },
                         onEmptyClick = { newEvent(it) },
                         onEventClick = ::open,
+                        onBirthdayClick = openBirthday,
                     )
                     ViewMode.DAY -> DayView(
                         s,
                         columnsPerPerson = isTablet,
                         onEmptyClick = { d, pid -> newEvent(d, pid) },
                         onEventClick = ::open,
+                        onBirthdayClick = openBirthday,
                     )
                     ViewMode.AGENDA -> AgendaView(
                         s,
                         onDayClick = { newEvent(it) },
                         onEventClick = ::open,
+                        onBirthdayClick = openBirthday,
                     )
                 }
             }
@@ -109,6 +129,8 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
             }
         }
     }
+
+    birthday?.let { BirthdayDialog(it, vm) { birthday = null } }
 
     choosing?.let { events ->
         ChooseEventDialog(
@@ -197,7 +219,7 @@ private fun ChooseEventDialog(
 }
 
 @Composable
-private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd: () -> Unit, onSettings: () -> Unit) {
+private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit) {
     val now by rememberNow()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -222,18 +244,22 @@ private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd:
         OutlinedButton(onClick = { openChoosy(context) }) { Text("🍽 Essen") }
         Spacer(Modifier.width(8.dp))
         Button(onClick = onAdd, enabled = s.persons.isNotEmpty()) { Text("+ Termin") }
+        TextButton(onClick = onSearch) { Text("🔍", fontSize = 22.sp) }
         TextButton(onClick = onSettings) { Text("⚙", fontSize = 26.sp) }
     }
 }
 
 @Composable
-private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSettings: () -> Unit) {
+private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSearch: () -> Unit, onSettings: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
                     s.selectedDate.format(dayLongFmt),
                     style = MaterialTheme.typography.titleLarge,
+                    fontSize = 19.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -243,14 +269,23 @@ private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSetti
                 )
             }
             val context = LocalContext.current
-            TextButton(onClick = { openChoosy(context) }) { Text("🍽", fontSize = 22.sp) }
-            TextButton(onClick = onSettings) { Text("⚙", fontSize = 24.sp) }
+            HeaderIcon("🔍", "Termin suchen", onSearch)
+            HeaderIcon("🍽", "Essen") { openChoosy(context) }
+            HeaderIcon("⚙", "Einstellungen", onSettings)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             NavButtons(vm)
             Spacer(Modifier.weight(1f))
             ModeChips(mode, vm, phone = true)
         }
+    }
+}
+
+/** Schmaler als ein TextButton, damit das Datum daneben in eine Zeile passt. */
+@Composable
+private fun HeaderIcon(symbol: String, description: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp).semantics { contentDescription = description }) {
+        Text(symbol, fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
     }
 }
 

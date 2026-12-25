@@ -32,6 +32,7 @@ import io.github.satiety83.familienkalender.ui.FamilyTheme
 import io.github.satiety83.familienkalender.ui.MainScreen
 import io.github.satiety83.familienkalender.ui.SettingsScreen
 import io.github.satiety83.familienkalender.ui.SetupScreen
+import io.github.satiety83.familienkalender.ui.isDark
 
 class MainActivity : ComponentActivity() {
     private val vm: FamilyViewModel by viewModels()
@@ -73,7 +74,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            FamilyTheme {
+            val dark = isDark(s.darkMode)
+            LaunchedEffect(dark) {
+                // Uhr und Akkuanzeige passend zum Hintergrund
+                val c = WindowCompat.getInsetsController(window, window.decorView)
+                c.isAppearanceLightStatusBars = !dark
+                c.isAppearanceLightNavigationBars = !dark
+            }
+
+            FamilyTheme(dark) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.safeDrawingPadding()) {
                         App(vm, isTablet)

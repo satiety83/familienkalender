@@ -101,6 +101,36 @@ class Repo(private val db: Db) {
         ) { it.toEvent() }
     }
 
+    /**
+     * Sucht in Titel, Ort und Notizen; alle Wörter müssen vorkommen. Kommende Termine zuerst (der nächste oben),
+     * dann vergangene (der jüngste oben).
+     */
+    suspend fun searchEvents(words: List<String>, now: Instant): List<SearchHitDto> = db.tx { c ->
+        val match = words.joinToString("") { " AND strpos(lower(concat_ws(' ', title, location, notes)), lower(?)) > 0" }
+        c.query(
+            """WITH hit AS (
+                   SELECT *, end_at > ? AS coming,
+                          person_id || '/' || COALESCE(series_id::text, master_id, id::text) AS chain
+                   FROM events WHERE NOT deleted$match
+               ), ranked AS (
+                   SELECT *, count(*) FILTER (WHERE coming) OVER (PARTITION BY chain) AS coming_count,
+                          row_number() OVER (PARTITION BY chain ORDER BY coming DESC,
+                              CASE WHEN coming THEN start_at END, start_at DESC) AS nr
+                   FROM hit
+               )
+               SELECT *, (SELECT string_agg(DISTINCT g.person_id::text, ',') FROM events g
+                          WHERE g.group_id = ranked.group_id AND NOT g.deleted) AS members
+               FROM ranked WHERE nr = 1
+               ORDER BY coming DESC, CASE WHEN coming THEN start_at END, start_at DESC, title LIMIT 200""",
+            now, *words.toTypedArray(),
+        ) {
+            // Alle Personen der Gruppe mitgeben: Eine in Outlook umbenannte Kopie wäre sonst kein Treffer
+            // und ginge beim Bearbeiten verloren.
+            val members = it.getString("members")?.split(",").orEmpty()
+            SearchHitDto(it.toEvent().toDto().copy(personIds = members), (it.getInt("coming_count") - 1).coerceAtLeast(0))
+        }
+    }
+
     suspend fun getEvent(id: UUID): EventRow? = db.tx { c -> c.event(id) }
 
     private fun Connection.event(id: UUID): EventRow? =

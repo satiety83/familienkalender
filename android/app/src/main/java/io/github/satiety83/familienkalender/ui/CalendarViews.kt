@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.satiety83.familienkalender.UiState
+import io.github.satiety83.familienkalender.data.Birthday
 import io.github.satiety83.familienkalender.data.Event
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -41,6 +42,7 @@ fun WeekView(
     onDayHeaderClick: (LocalDate) -> Unit,
     onEmptyClick: (LocalDate) -> Unit,
     onEventClick: (List<Event>) -> Unit,
+    onBirthdayClick: (Birthday) -> Unit,
 ) {
     val weekStart = s.selectedDate.with(DayOfWeek.MONDAY)
     val today = LocalDate.now()
@@ -72,6 +74,7 @@ fun WeekView(
                 DayHeader(day, isToday, Modifier.clickable { onDayHeaderClick(day) })
                 Spacer(Modifier.height(6.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxSize()) {
+                    items(s.birthdays.filter { it.isOn(day) }, key = { "g${it.id}" }) { b -> BirthdayCard(b, day) { onBirthdayClick(b) } }
                     items(mergeSameTitle(eventsOnDay(events, day), s.persons), key = { it.key }) { card ->
                         EventCard(card.events, card.personIds.mapNotNull { persons[it] }, day, showPerson = false, large = false) { onEventClick(card.events) }
                     }
@@ -114,6 +117,7 @@ fun DayView(
     columnsPerPerson: Boolean,
     onEmptyClick: (LocalDate, String?) -> Unit,
     onEventClick: (List<Event>) -> Unit,
+    onBirthdayClick: (Birthday) -> Unit,
 ) {
     val day = s.selectedDate
     val events = eventsOnDay(s.visibleEvents, day)
@@ -126,43 +130,52 @@ fun DayView(
             emptyText = "Keine Termine an diesem Tag",
             onDayClick = { onEmptyClick(it, null) },
             onEventClick = onEventClick,
+            onBirthdayClick = onBirthdayClick,
         )
         return
     }
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (p in s.visiblePersons) {
-            // Jede Person behält ihren eigenen Termin; die Karte zeigt, wer ihn noch hat.
-            val mine = cards.flatMap { card -> card.events.filter { p.id in it.displayPersons }.map { it to card.personIds } }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(p.color.toColor().copy(alpha = 0.07f))
-                    .clickable { onEmptyClick(day, p.id) }
-                    .padding(8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PersonAvatar(p, 40.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(p.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(10.dp))
-                if (mine.isEmpty()) {
-                    Text(
-                        "frei",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
-                    items(mine, key = { (ev, _) -> ev.id ?: ev.hashCode().toString() }) { (ev, people) ->
-                        EventCard(listOf(ev), people.mapNotNull { persons[it] }, day, showPerson = false, large = true) { onEventClick(listOf(ev)) }
+    Column(Modifier.fillMaxSize()) {
+        val birthdays = s.birthdays.filter { it.isOn(day) }
+        if (birthdays.isNotEmpty()) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                birthdays.forEach { b -> Box(Modifier.weight(1f)) { BirthdayCard(b, day) { onBirthdayClick(b) } } }
+            }
+        }
+        Row(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (p in s.visiblePersons) {
+                // Jede Person behält ihren eigenen Termin; die Karte zeigt, wer ihn noch hat.
+                val mine = cards.flatMap { card -> card.events.filter { p.id in it.displayPersons }.map { it to card.personIds } }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.color.toColor().copy(alpha = 0.07f))
+                        .clickable { onEmptyClick(day, p.id) }
+                        .padding(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PersonAvatar(p, 40.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(p.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (mine.isEmpty()) {
+                        Text(
+                            "frei",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
+                        items(mine, key = { (ev, _) -> ev.id ?: ev.hashCode().toString() }) { (ev, people) ->
+                            EventCard(listOf(ev), people.mapNotNull { persons[it] }, day, showPerson = false, large = true) { onEventClick(listOf(ev)) }
+                        }
                     }
                 }
             }
@@ -172,12 +185,12 @@ fun DayView(
 
 /** Liste der nächsten Tage, nur Tage mit Terminen (heute immer). */
 @Composable
-fun AgendaView(s: UiState, onDayClick: (LocalDate) -> Unit, onEventClick: (List<Event>) -> Unit) {
+fun AgendaView(s: UiState, onDayClick: (LocalDate) -> Unit, onEventClick: (List<Event>) -> Unit, onBirthdayClick: (Birthday) -> Unit) {
     val today = LocalDate.now()
     val groups = (0 until 28).map { s.selectedDate.plusDays(it.toLong()) }
         .map { it to eventsOnDay(s.visibleEvents, it) }
-        .filter { (d, ev) -> ev.isNotEmpty() || d == today || d == s.selectedDate }
-    EventList(groups, s, emptyText = "Keine Termine", onDayClick = onDayClick, onEventClick = onEventClick)
+        .filter { (d, ev) -> ev.isNotEmpty() || d == today || d == s.selectedDate || s.birthdays.any { it.isOn(d) } }
+    EventList(groups, s, emptyText = "Keine Termine", onDayClick = onDayClick, onEventClick = onEventClick, onBirthdayClick = onBirthdayClick)
 }
 
 @Composable
@@ -187,6 +200,7 @@ private fun EventList(
     emptyText: String,
     onDayClick: (LocalDate) -> Unit,
     onEventClick: (List<Event>) -> Unit,
+    onBirthdayClick: (Birthday) -> Unit,
 ) {
     val today = LocalDate.now()
     val persons = s.personById
@@ -212,7 +226,9 @@ private fun EventList(
                         .padding(top = 14.dp, bottom = 2.dp),
                 )
             }
-            if (events.isEmpty()) {
+            val birthdays = s.birthdays.filter { it.isOn(day) }
+            items(birthdays, key = { "$day/g${it.id}" }) { b -> BirthdayCard(b, day) { onBirthdayClick(b) } }
+            if (events.isEmpty() && birthdays.isEmpty()) {
                 item(key = "e$day") {
                     Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

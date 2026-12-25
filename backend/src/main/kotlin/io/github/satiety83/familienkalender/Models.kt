@@ -40,6 +40,14 @@ data class EventDto(
     val recurrenceFixed: Boolean = false,
 )
 
+/** Ein Treffer der Terminsuche. Von einer Serie steht hier nur der nächste (sonst der letzte) Termin. */
+@Serializable
+data class SearchHitDto(
+    val event: EventDto,
+    /** So viele weitere kommende Termine der Serie passen auch. */
+    val more: Int = 0,
+)
+
 @Serializable
 data class RecurrenceDto(
     /** DAILY, WEEKLY, MONTHLY oder YEARLY */

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -251,6 +253,8 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
             }) { Text("+ Person hinzufügen") }
         }
 
+        BirthdaySection(vm)
+
         Section("Microsoft 365") {
             val graph = s.status?.graphConfigured
             Text(
@@ -276,6 +280,15 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                 onChange = vm::setKeepScreenOn,
             )
             SwitchRow("Vollbild (Statusleiste ausblenden)", checked = s.immersive, onChange = vm::setImmersive)
+            Text("Hell oder dunkel")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkMode.entries.forEach { m ->
+                    FilterChip(selected = s.darkMode == m, onClick = { vm.setDarkMode(m) }, label = { Text(m.label) })
+                }
+            }
+            if (s.darkMode == DarkMode.EVENING) {
+                Text("Dunkel von 19 bis 7 Uhr.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
 
         Section("Verbindung") {
@@ -388,7 +401,7 @@ private fun PersonDialog(
                                 .background(c.toColor())
                                 .border(
                                     width = if (c.equals(color, ignoreCase = true)) 3.dp else 0.dp,
-                                    color = if (c.equals(color, ignoreCase = true)) Color.Black else Color.Transparent,
+                                    color = if (c.equals(color, ignoreCase = true)) MaterialTheme.colorScheme.onSurface else Color.Transparent,
                                     shape = CircleShape,
                                 )
                                 .clickable { color = c },

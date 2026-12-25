@@ -2,6 +2,8 @@ package io.github.satiety83.familienkalender.data
 
 import kotlinx.serialization.Serializable
 import java.time.Instant
+import java.time.LocalDate
+import java.time.MonthDay
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -57,6 +59,31 @@ data class Event(
     fun endAt(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = Instant.parse(end).atZone(zone)
     val pending: Boolean get() = syncState?.startsWith("PENDING") == true
 }
+
+/** Ein Geburtstag (nur in der App, nicht in Outlook). */
+@Serializable
+data class Birthday(
+    val id: String? = null,
+    val name: String,
+    val month: Int,
+    val day: Int,
+    val year: Int? = null,
+) {
+    /** Tag in diesem Jahr; der 29. Februar wird in Jahren ohne Schalttag am 28. gefeiert. */
+    private fun inYear(y: Int): LocalDate = MonthDay.of(month, day).atYear(y)
+    fun isOn(date: LocalDate): Boolean = inYear(date.year) == date && (year == null || date.year >= year)
+    fun next(today: LocalDate): LocalDate = inYear(today.year).let { if (it.isBefore(today)) inYear(today.year + 1) else it }
+
+    /** „Emma wird 8“, ohne bekanntes Alter „Geburtstag von Emma“. */
+    fun label(inYear: Int): String {
+        val age = year?.let { inYear - it } ?: 0
+        return if (age > 0) "$name wird $age" else "Geburtstag von $name"
+    }
+}
+
+/** Ein Treffer der Terminsuche; [more] = weitere kommende Termine derselben Serie. */
+@Serializable
+data class SearchHit(val event: Event, val more: Int = 0)
 
 @Serializable
 data class Revision(val revision: Long)

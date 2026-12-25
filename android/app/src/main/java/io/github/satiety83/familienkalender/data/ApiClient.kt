@@ -77,6 +77,18 @@ class ApiClient(baseUrl: String, private val token: String) {
     suspend fun updateEvent(e: Event): Event = json.decodeFromString(request("PUT", "/api/events/${e.id}", json.encodeToString(e)))
     suspend fun deleteEvent(id: String) { request("DELETE", "/api/events/$id") }
 
+    suspend fun searchEvents(q: String): List<SearchHit> = json.decodeFromString(request("GET", "/api/events/search?q=${enc(q)}"))
+
+    /** Ältere Server kennen noch keine Geburtstage. */
+    suspend fun birthdays(): List<Birthday> = try {
+        json.decodeFromString(request("GET", "/api/birthdays"))
+    } catch (e: ApiException) {
+        if (e.code == 404) emptyList() else throw e
+    }
+    suspend fun createBirthday(b: Birthday) { request("POST", "/api/birthdays", json.encodeToString(b)) }
+    suspend fun updateBirthday(b: Birthday) { request("PUT", "/api/birthdays/${b.id}", json.encodeToString(b)) }
+    suspend fun deleteBirthday(id: String) { request("DELETE", "/api/birthdays/$id") }
+
     /** Die ganze Serie, zu der der Termin gehört. */
     suspend fun series(id: String): Event = json.decodeFromString<Event>(request("GET", "/api/events/$id/series")).copy(wholeSeries = true)
     suspend fun updateSeries(e: Event) { request("PUT", "/api/events/${e.id}/series", json.encodeToString(e)) }

@@ -217,7 +217,7 @@ fun EventCard(
                     }
                 }
             } else if (showPerson && people.isNotEmpty()) {
-                Text(people.first().name, style = MaterialTheme.typography.labelMedium, color = color)
+                Text(people.first().name, style = MaterialTheme.typography.labelMedium, color = color.asText())
             }
             val places = events.mapNotNull { it.location?.trim()?.ifEmpty { null } }.distinct()
             if (places.isNotEmpty()) {

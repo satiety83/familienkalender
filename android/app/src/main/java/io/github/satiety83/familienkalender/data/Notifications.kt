@@ -63,7 +63,7 @@ data class NotifySettings(
 
 /** Zuletzt geladene Termine, damit Erinnerungen auch ohne Internet kommen. */
 @Serializable
-private data class Cache(val persons: List<Person>, val events: List<Event>)
+private data class Cache(val persons: List<Person>, val events: List<Event>, val birthdays: List<Birthday> = emptyList())
 
 /**
  * Erinnerungen vor Terminen und Tagesüberblick. Gestellt wird immer nur ein Wecker, der auf den nächsten
@@ -131,7 +131,7 @@ object Notifications {
             try {
                 val api = ApiClient(store.serverUrl, store.token)
                 val today = LocalDate.now(zone).atStartOfDay(zone)
-                cache = Cache(api.persons(), api.events(today.toInstant(), today.plusDays(DAYS).toInstant()))
+                cache = Cache(api.persons(), api.events(today.toInstant(), today.plusDays(DAYS).toInstant()), api.birthdays())
                 cacheFile.writeText(ApiClient.json.encodeToString(cache))
             } catch (e: Exception) {
                 // Ohne Verbindung weiter mit dem letzten Stand.
@@ -173,12 +173,16 @@ object Notifications {
             if (at <= now && key !in seen && at > now.minus(GRACE_DIGEST)) {
                 seen[key] = now.toEpochMilli()
                 val day = mergeSameTitle(eventsOnDay(mergeGroups(data.events, data.persons), today, zone), data.persons).filter(wanted)
-                if (day.isNotEmpty()) {
-                    val lines = day.map { c ->
+                val birthdays = data.birthdays.filter { it.isOn(today) }
+                if (day.isNotEmpty() || birthdays.isNotEmpty()) {
+                    val lines = birthdays.map { "🎂 " + it.label(today.year) } + day.map { c ->
                         val e = c.events.first()
                         "${timeLabel(e, today, zone)}  ${e.title.trim()} (${c.personIds.mapNotNull { names[it] }.joinToString(", ")})"
                     }
-                    val head = if (day.size == 1) "Heute 1 Termin" else "Heute ${day.size} Termine"
+                    val head = "Heute " + listOfNotNull(
+                        birthdays.size.takeIf { it > 0 }?.let { if (it == 1) "1 Geburtstag" else "$it Geburtstage" },
+                        day.size.takeIf { it > 0 }?.let { if (it == 1) "1 Termin" else "$it Termine" },
+                    ).joinToString(" und ")
                     post(app, "ueberblick", CHANNEL_DIGEST, head, lines.joinToString("\n"), null)
                 }
             }

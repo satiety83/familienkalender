@@ -58,6 +58,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("immersive", false)
         set(v) = prefs.edit { putBoolean("immersive", v) }
 
+    var darkMode: String?
+        get() = prefs.getString("darkMode", null)
+        set(v) = prefs.edit { putString("darkMode", v) }
+
     var hiddenPersons: Set<String>
         get() = prefs.getStringSet("hiddenPersons", emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet("hiddenPersons", v) }
