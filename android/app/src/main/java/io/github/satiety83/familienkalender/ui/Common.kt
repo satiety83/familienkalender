@@ -5,15 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -24,7 +20,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -79,6 +79,40 @@ fun eventsOnDay(events: List<Event>, day: LocalDate, zone: ZoneId = ZoneId.syste
 private fun spansWholeDay(e: Event, day: LocalDate, zone: ZoneId): Boolean =
     e.startAt(zone).toLocalDate().isBefore(day) && e.endAt(zone).toLocalDate().isAfter(day)
 
+/** Titel, den der Server für Outlook-Termine ohne Betreff liefert. */
+private const val NO_TITLE = "(ohne titel)"
+
+/** Eine Karte in der Ansicht: ein Termin oder mehrere gleichnamige von verschiedenen Personen. */
+data class DayCard(val events: List<Event>, val personIds: List<String>) {
+    val key: String get() = events.first().let { it.id ?: it.hashCode().toString() }
+}
+
+/**
+ * Fasst gleichnamige Termine verschiedener Personen zu einer Karte zusammen, wenn sie sich zeitlich
+ * überschneiden. Nur für die Anzeige: Die Termine selbst bleiben getrennt.
+ */
+fun mergeSameTitle(events: List<Event>, persons: List<Person>): List<DayCard> {
+    val clusters = mutableListOf<MutableList<Event>>()
+    for (e in events) {
+        val title = e.title.trim().lowercase(GERMAN)
+        val match = if (title.isEmpty() || title == NO_TITLE) null else clusters.firstOrNull { c ->
+            c.first().title.trim().lowercase(GERMAN) == title &&
+                c.all { overlaps(it, e) && it.displayPersons.none { p -> p in e.displayPersons } }
+        }
+        if (match != null) match += e else clusters += mutableListOf(e)
+    }
+    val order = persons.mapIndexed { i, p -> p.id to i }.toMap()
+    return clusters.map { c ->
+        DayCard(c.sortedBy { order[it.displayPersons.first()] ?: Int.MAX_VALUE }, c.flatMap { it.displayPersons }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE })
+    }
+}
+
+private fun overlaps(a: Event, b: Event): Boolean {
+    val (aStart, aEnd) = a.startAt().toInstant() to a.endAt().toInstant()
+    val (bStart, bEnd) = b.startAt().toInstant() to b.endAt().toInstant()
+    return aStart == bStart || (aStart < bEnd && bStart < aEnd)
+}
+
 /** Zeitangabe für die Karte, abhängig vom angezeigten Tag. */
 fun timeLabel(e: Event, day: LocalDate?, zone: ZoneId = ZoneId.systemDefault()): String {
     val s = e.startAt(zone)
@@ -116,60 +150,83 @@ fun PersonAvatar(person: Person, size: Dp = 36.dp) {
     }
 }
 
+/** Regenbogen für Termine, die mehrere Personen gemeinsam haben. */
+private val RAINBOW = listOf(
+    Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835), Color(0xFF43A047), Color(0xFF1E88E5), Color(0xFF8E24AA),
+)
+
+/**
+ * Eine Karte der Tagesansicht. Bei mehreren Personen in Regenbogenfarben mit allen Namen;
+ * haben sie unterschiedliche Zeiten, steht die Zeit bei jedem Namen.
+ *
+ * [events]: die Termine hinter der Karte, [people]: alle Personen, die ihn haben.
+ */
 @Composable
 fun EventCard(
-    event: Event,
+    events: List<Event>,
     people: List<Person>,
     day: LocalDate?,
     showPerson: Boolean,
     large: Boolean,
     onClick: () -> Unit,
 ) {
+    val event = events.first()
+    val shared = people.size > 1
     val color = people.firstOrNull()?.color.toColor()
+    val sameTime = events.distinctBy { Triple(it.startAt().toInstant(), it.endAt().toInstant(), it.allDay) }.size == 1
+    val whole = if (sameTime) event else event.copy(
+        start = events.minOf { it.startAt().toInstant() }.toString(),
+        end = events.maxOf { it.endAt().toInstant() }.toString(),
+        allDay = events.any { it.allDay },
+    )
+    val background = if (shared) Brush.horizontalGradient(RAINBOW.map { it.copy(alpha = 0.24f) }) else SolidColor(color.copy(alpha = 0.16f))
+    val stripe = if (shared) Brush.verticalGradient(RAINBOW) else SolidColor(color)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(10.dp))
-            .background(color.copy(alpha = 0.16f))
+            .background(background)
+            // Farbstreifen links, so hoch wie der Inhalt (auch wenn die Namen umbrechen).
+            .drawBehind { drawRect(stripe, size = Size(5.dp.toPx(), size.height)) }
             .clickable(onClick = onClick),
     ) {
-        // Farbstreifen: bei mehreren Personen je Person ein Abschnitt.
-        Column(Modifier.width(5.dp).fillMaxHeight()) {
-            if (people.size <= 1) Box(Modifier.fillMaxSize().background(color))
-            else people.forEach { Box(Modifier.fillMaxWidth().weight(1f).background(it.color.toColor())) }
-        }
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(start = 13.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    timeLabel(event, day),
+                    timeLabel(whole, day),
                     style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (event.recurring) Text("  ↻", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (event.pending) Text("  ⇅", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (events.any { it.recurring }) Text("  ↻", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (events.any { it.pending }) Text("  ⇅", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             Text(
-                event.title,
+                event.title.trim(),
                 style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (showPerson && people.isNotEmpty()) {
-                Text(
-                    people.joinToString(", ") { it.name },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (people.size == 1) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (people.size > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 2.dp)) {
-                    people.forEach { PersonDot(it.color.toColor(), 9.dp) }
+            if (shared) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
+                    people.forEach { p ->
+                        val own = events.firstOrNull { p.id in it.displayPersons }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PersonDot(p.color.toColor(), 9.dp)
+                            Text(
+                                " " + p.name + if (sameTime || own == null) "" else " " + timeLabel(own, day),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
                 }
+            } else if (showPerson && people.isNotEmpty()) {
+                Text(people.first().name, style = MaterialTheme.typography.labelMedium, color = color)
             }
-            event.location?.let {
+            val places = events.mapNotNull { it.location?.trim()?.ifEmpty { null } }.distinct()
+            if (places.isNotEmpty()) {
                 Text(
-                    "📍 $it",
+                    "📍 " + places.joinToString(" / "),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

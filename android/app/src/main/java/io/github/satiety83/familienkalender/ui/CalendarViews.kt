@@ -40,7 +40,7 @@ fun WeekView(
     s: UiState,
     onDayHeaderClick: (LocalDate) -> Unit,
     onEmptyClick: (LocalDate) -> Unit,
-    onEventClick: (Event) -> Unit,
+    onEventClick: (List<Event>) -> Unit,
 ) {
     val weekStart = s.selectedDate.with(DayOfWeek.MONDAY)
     val today = LocalDate.now()
@@ -72,8 +72,8 @@ fun WeekView(
                 DayHeader(day, isToday, Modifier.clickable { onDayHeaderClick(day) })
                 Spacer(Modifier.height(6.dp))
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxSize()) {
-                    items(eventsOnDay(events, day), key = { it.id ?: it.hashCode().toString() }) { ev ->
-                        EventCard(ev, ev.displayPersons.mapNotNull { persons[it] }, day, showPerson = false, large = false) { onEventClick(ev) }
+                    items(mergeSameTitle(eventsOnDay(events, day), s.persons), key = { it.key }) { card ->
+                        EventCard(card.events, card.personIds.mapNotNull { persons[it] }, day, showPerson = false, large = false) { onEventClick(card.events) }
                     }
                 }
             }
@@ -113,11 +113,12 @@ fun DayView(
     s: UiState,
     columnsPerPerson: Boolean,
     onEmptyClick: (LocalDate, String?) -> Unit,
-    onEventClick: (Event) -> Unit,
+    onEventClick: (List<Event>) -> Unit,
 ) {
     val day = s.selectedDate
     val events = eventsOnDay(s.visibleEvents, day)
     val persons = s.personById
+    val cards = mergeSameTitle(events, s.persons)
     if (!columnsPerPerson || s.visiblePersons.isEmpty()) {
         EventList(
             groups = listOf(day to events),
@@ -133,7 +134,8 @@ fun DayView(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (p in s.visiblePersons) {
-            val mine = events.filter { p.id in it.displayPersons }
+            // Jede Person behält ihren eigenen Termin; die Karte zeigt, wer ihn noch hat.
+            val mine = cards.flatMap { card -> card.events.filter { p.id in it.displayPersons }.map { it to card.personIds } }
             Column(
                 Modifier
                     .weight(1f)
@@ -159,8 +161,8 @@ fun DayView(
                     )
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
-                    items(mine, key = { it.id ?: it.hashCode().toString() }) { ev ->
-                        EventCard(ev, listOf(p), day, showPerson = false, large = true) { onEventClick(ev) }
+                    items(mine, key = { (ev, _) -> ev.id ?: ev.hashCode().toString() }) { (ev, people) ->
+                        EventCard(listOf(ev), people.mapNotNull { persons[it] }, day, showPerson = false, large = true) { onEventClick(listOf(ev)) }
                     }
                 }
             }
@@ -170,7 +172,7 @@ fun DayView(
 
 /** Liste der nächsten Tage, nur Tage mit Terminen (heute immer). */
 @Composable
-fun AgendaView(s: UiState, onDayClick: (LocalDate) -> Unit, onEventClick: (Event) -> Unit) {
+fun AgendaView(s: UiState, onDayClick: (LocalDate) -> Unit, onEventClick: (List<Event>) -> Unit) {
     val today = LocalDate.now()
     val groups = (0 until 28).map { s.selectedDate.plusDays(it.toLong()) }
         .map { it to eventsOnDay(s.visibleEvents, it) }
@@ -184,7 +186,7 @@ private fun EventList(
     s: UiState,
     emptyText: String,
     onDayClick: (LocalDate) -> Unit,
-    onEventClick: (Event) -> Unit,
+    onEventClick: (List<Event>) -> Unit,
 ) {
     val today = LocalDate.now()
     val persons = s.personById
@@ -215,8 +217,8 @@ private fun EventList(
                     Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(events, key = { "$day/${it.id}" }) { ev ->
-                EventCard(ev, ev.displayPersons.mapNotNull { persons[it] }, day, showPerson = true, large = true) { onEventClick(ev) }
+            items(mergeSameTitle(events, s.persons), key = { "$day/${it.key}" }) { card ->
+                EventCard(card.events, card.personIds.mapNotNull { persons[it] }, day, showPerson = true, large = true) { onEventClick(card.events) }
             }
         }
         item { Spacer(Modifier.height(88.dp)) }

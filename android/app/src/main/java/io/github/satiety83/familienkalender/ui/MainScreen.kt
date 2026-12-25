@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -37,6 +40,7 @@ import io.github.satiety83.familienkalender.FamilyViewModel
 import io.github.satiety83.familienkalender.UiState
 import io.github.satiety83.familienkalender.ViewMode
 import io.github.satiety83.familienkalender.data.Event
+import io.github.satiety83.familienkalender.data.Person
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -45,6 +49,13 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
     val s = vm.ui
     val mode = s.mode ?: if (isTablet) ViewMode.WEEK else ViewMode.AGENDA
     var editing by remember { mutableStateOf<Event?>(null) }
+
+    var choosing by remember { mutableStateOf<List<Event>?>(null) }
+
+    /** Steht eine Karte für mehrere einzelne Termine, erst fragen, wessen Termin gemeint ist. */
+    fun open(events: List<Event>) {
+        if (events.size == 1) editing = events.first() else choosing = events
+    }
 
     fun newEvent(day: LocalDate, personId: String? = null) {
         val pid = personId ?: s.visiblePersons.firstOrNull()?.id ?: s.persons.firstOrNull()?.id ?: return
@@ -69,18 +80,18 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
                         s,
                         onDayHeaderClick = { vm.setDate(it); vm.setMode(ViewMode.DAY) },
                         onEmptyClick = { newEvent(it) },
-                        onEventClick = { editing = it },
+                        onEventClick = ::open,
                     )
                     ViewMode.DAY -> DayView(
                         s,
                         columnsPerPerson = isTablet,
                         onEmptyClick = { d, pid -> newEvent(d, pid) },
-                        onEventClick = { editing = it },
+                        onEventClick = ::open,
                     )
                     ViewMode.AGENDA -> AgendaView(
                         s,
                         onDayClick = { newEvent(it) },
-                        onEventClick = { editing = it },
+                        onEventClick = ::open,
                     )
                 }
             }
@@ -93,6 +104,15 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         }
     }
 
+    choosing?.let { events ->
+        ChooseEventDialog(
+            events = events,
+            persons = s.personById,
+            onDismiss = { choosing = null },
+            onChoose = { choosing = null; editing = it },
+        )
+    }
+
     editing?.let { ev ->
         EventEditorDialog(
             event = ev,
@@ -103,6 +123,37 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
             onDelete = { id -> vm.deleteEvent(id) { editing = null } },
         )
     }
+}
+
+/** Auswahl, wessen Termin hinter einer zusammengefassten Karte geöffnet wird. */
+@Composable
+private fun ChooseEventDialog(
+    events: List<Event>,
+    persons: Map<String, Person>,
+    onDismiss: () -> Unit,
+    onChoose: (Event) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("„${events.first().title.trim()}“: Wessen Termin?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (e in events) {
+                    val people = e.displayPersons.mapNotNull { persons[it] }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onChoose(e) }.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        people.forEach { PersonDot(it.color.toColor()) }
+                        Text(people.joinToString(", ") { it.name }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(timeLabel(e, null), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 @Composable
