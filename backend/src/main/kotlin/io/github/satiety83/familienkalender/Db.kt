@@ -57,6 +57,16 @@ private val SCHEMA = """
         full_sync_at TIMESTAMPTZ,
         last_sync    TIMESTAMPTZ,
         last_error   TEXT
+    );
+
+    -- Geräte, auf denen sich eine Person angemeldet hat (nur der Hash des Schlüssels).
+    CREATE TABLE IF NOT EXISTS devices (
+        id           UUID PRIMARY KEY,
+        person_id    UUID NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+        name         TEXT NOT NULL,
+        token_hash   TEXT NOT NULL UNIQUE,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_seen    TIMESTAMPTZ NOT NULL DEFAULT now()
     )
 """.trimIndent()
 
@@ -119,6 +129,14 @@ internal fun ResultSet.toPerson() = PersonRow(
     color = getString("color"),
     email = getString("email"),
     sortOrder = getInt("sort_order"),
+)
+
+internal fun ResultSet.toDevice() = DeviceRow(
+    id = uuid("id"),
+    personId = uuid("person_id"),
+    name = getString("name"),
+    createdAt = instant("created_at"),
+    lastSeen = instant("last_seen"),
 )
 
 internal fun ResultSet.toEvent() = EventRow(

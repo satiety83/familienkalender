@@ -2,6 +2,7 @@ package io.github.satiety83.familienkalender.data
 
 import android.content.Context
 import androidx.core.content.edit
+import java.time.LocalTime
 
 /** Geräte-Einstellungen (Server, Zugangsschlüssel, Anzeige). */
 class SettingsStore(context: Context) {
@@ -11,9 +12,40 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("serverUrl", "") ?: ""
         set(v) = prefs.edit { putString("serverUrl", v) }
 
-    var token: String
+    /** Familien-Code (leer, wenn dieses Gerät nur über Microsoft angemeldet ist). */
+    var familyCode: String
         get() = prefs.getString("token", "") ?: ""
         set(v) = prefs.edit { putString("token", v) }
+
+    /** Geräteschlüssel aus der Microsoft-Anmeldung (leer = nicht angemeldet). */
+    val deviceToken: String get() = prefs.getString("deviceToken", "") ?: ""
+
+    /** Person, die auf diesem Gerät angemeldet ist. */
+    val mePersonId: String? get() = prefs.getString("mePersonId", null)
+    val deviceId: String? get() = prefs.getString("deviceId", null)
+
+    fun signIn(token: String, device: Device) = prefs.edit {
+        putString("deviceToken", token)
+        putString("mePersonId", device.personId)
+        putString("deviceId", device.id)
+    }
+
+    fun signOut() = prefs.edit {
+        remove("deviceToken")
+        remove("mePersonId")
+        remove("deviceId")
+    }
+
+    /** Womit sich die App beim Server ausweist. */
+    val token: String get() = deviceToken.ifEmpty { familyCode }
+
+    /** Laufende Anmeldung (überlebt, wenn Android die App währenddessen beendet). */
+    var loginVerifier: String?
+        get() = prefs.getString("loginVerifier", null)
+        set(v) = prefs.edit { putString("loginVerifier", v) }
+    var loginServer: String?
+        get() = prefs.getString("loginServer", null)
+        set(v) = prefs.edit { putString("loginServer", v) }
 
     val configured: Boolean get() = serverUrl.isNotBlank() && token.isNotBlank()
 
@@ -29,6 +61,31 @@ class SettingsStore(context: Context) {
     var hiddenPersons: Set<String>
         get() = prefs.getStringSet("hiddenPersons", emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet("hiddenPersons", v) }
+
+    var notify: NotifySettings
+        get() = NotifySettings().let { d ->
+            NotifySettings(
+                enabled = prefs.getBoolean("notifyEnabled", d.enabled),
+                leadMinutes = prefs.getInt("notifyLead", d.leadMinutes),
+                mutedPersons = prefs.getStringSet("notifyMuted", null)?.toSet() ?: d.mutedPersons,
+                includeOwn = prefs.getBoolean("notifyOwn", d.includeOwn),
+                digest = prefs.getBoolean("notifyDigest", d.digest),
+                digestTime = LocalTime.ofSecondOfDay(prefs.getInt("notifyDigestTime", d.digestTime.toSecondOfDay()).toLong()),
+            )
+        }
+        set(v) = prefs.edit {
+            putBoolean("notifyEnabled", v.enabled)
+            putInt("notifyLead", v.leadMinutes)
+            putStringSet("notifyMuted", v.mutedPersons)
+            putBoolean("notifyOwn", v.includeOwn)
+            putBoolean("notifyDigest", v.digest)
+            putInt("notifyDigestTime", v.digestTime.toSecondOfDay())
+        }
+
+    /** Schon gemeldet (Schlüssel → Zeitpunkt), damit nichts doppelt kommt. */
+    var notified: Map<String, Long>
+        get() = runCatching { ApiClient.json.decodeFromString<Map<String, Long>>(prefs.getString("notified", "{}")!!) }.getOrDefault(emptyMap())
+        set(v) = prefs.edit { putString("notified", ApiClient.json.encodeToString(v)) }
 
     var viewMode: String?
         get() = prefs.getString("viewMode", null)

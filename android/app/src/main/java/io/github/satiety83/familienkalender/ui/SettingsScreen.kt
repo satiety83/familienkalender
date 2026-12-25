@@ -67,19 +67,20 @@ fun SetupScreen(vm: FamilyViewModel) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("Familienkalender einrichten", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Ist der Kalender schon auf einem anderen Gerät eingerichtet? Dort unter ⚙ → Verbindung → " +
-                        "„Weiteres Gerät verbinden“ tippen und den QR-Code hier scannen.",
+                    "Eigenes Handy: mit deinem Microsoft-Konto anmelden. Gemeinsames Tablet oder kein Konto: auf einem " +
+                        "eingerichteten Gerät ⚙ → Verbindung → „Weiteres Gerät verbinden“ tippen und den QR-Code scannen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                ConnectionForm(vm, initialUrl = vm.ui.serverUrl, onDone = {})
+                vm.ui.loginMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                ConnectionForm(vm, initialUrl = vm.ui.serverUrl, onDone = {}, offerLogin = true)
             }
         }
     }
 }
 
 @Composable
-private fun ConnectionForm(vm: FamilyViewModel, initialUrl: String, onDone: () -> Unit) {
+private fun ConnectionForm(vm: FamilyViewModel, initialUrl: String, onDone: () -> Unit, offerLogin: Boolean = false) {
     val context = LocalContext.current
     var url by remember { mutableStateOf(initialUrl.takeIf { it != vm.defaultServerUrl } ?: "") }
     var token by remember { mutableStateOf("") }
@@ -88,7 +89,18 @@ private fun ConnectionForm(vm: FamilyViewModel, initialUrl: String, onDone: () -
     var showUrl by remember { mutableStateOf(vm.defaultServerUrl.isEmpty() || url.isNotEmpty()) }
     val done: (String?) -> Unit = { err -> if (err == null) onDone() else error = err }
 
-    Button(
+    if (offerLogin) {
+        Button(
+            onClick = {
+                error = null
+                val server = vm.normalizeServer(url)
+                if (server.isEmpty()) error = "Bitte die Server-Adresse eingeben" else vm.startLogin(server)
+            },
+            enabled = !vm.ui.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Mit Microsoft anmelden") }
+    }
+    OutlinedButton(
         onClick = {
             error = null
             Pairing.scan(context, onResult = { vm.connectWithPairing(it, done) }, onError = { error = it })
@@ -186,6 +198,9 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
         }
         s.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
+        AccountSection(vm)
+        NotificationSection(vm)
+
         Section("Personen") {
             if (s.persons.isEmpty()) {
                 Text("Noch keine Personen angelegt.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -272,7 +287,9 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
                 ConnectionForm(vm, initialUrl = s.serverUrl, onDone = { changeConnection = false })
                 TextButton(onClick = { changeConnection = false }) { Text("Abbrechen") }
             } else {
-                Button(onClick = { showPairing = true }) { Text("Weiteres Gerät verbinden") }
+                if (s.hasFamilyCode) {
+                    Button(onClick = { showPairing = true }) { Text("Weiteres Gerät verbinden") }
+                }
                 OutlinedButton(onClick = { changeConnection = true }) { Text("Verbindung ändern") }
             }
         }
@@ -305,11 +322,11 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
 }
 
 private val shortFmt = DateTimeFormatter.ofPattern("d.M. HH:mm", GERMAN)
-private fun formatInstant(iso: String): String =
+internal fun formatInstant(iso: String): String =
     runCatching { Instant.parse(iso).atZone(ZoneId.systemDefault()).format(shortFmt) }.getOrDefault(iso)
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Card(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -320,7 +337,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)

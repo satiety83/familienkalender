@@ -7,6 +7,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.satiety83.familienkalender.data.ApiClient
+import io.github.satiety83.familienkalender.data.ApiException
+import io.github.satiety83.familienkalender.data.Device
+import io.github.satiety83.familienkalender.data.MicrosoftLogin
+import io.github.satiety83.familienkalender.data.Notifications
+import io.github.satiety83.familienkalender.data.NotifySettings
 import io.github.satiety83.familienkalender.data.Pairing
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
@@ -49,7 +54,15 @@ data class UiState(
     val updateProgress: Float? = null,
     /** Hinweis zum Update (Fehler, "aktuell", ...). */
     val updateMessage: String? = null,
+    /** Person, die auf diesem Gerät mit Microsoft angemeldet ist. */
+    val mePersonId: String? = null,
+    val hasFamilyCode: Boolean = false,
+    /** Alle Geräte, auf denen jemand angemeldet ist. */
+    val devices: List<Device> = emptyList(),
+    val loginMessage: String? = null,
+    val notify: NotifySettings = NotifySettings(),
 ) {
+
     val visibleEvents: List<Event> get() = events.filter { e -> e.displayPersons.any { it !in hiddenPersons } }
     val visiblePersons: List<Person> get() = persons.filter { it.id !in hiddenPersons }
     val personById: Map<String, Person> get() = persons.associateBy { it.id ?: "" }
@@ -67,12 +80,16 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             mode = store.viewMode?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() },
             keepScreenOn = store.keepScreenOn,
             immersive = store.immersive,
+            mePersonId = store.mePersonId,
+            hasFamilyCode = store.familyCode.isNotEmpty(),
+            notify = store.notify,
         )
     )
         private set
 
     private var api: ApiClient? = if (store.configured) ApiClient(store.serverUrl, store.token) else null
     private var revision = -1L
+    private var notifiedRevision = -1L
     private var loadedRange: Pair<LocalDate, LocalDate>? = null
     private val loadMutex = Mutex()
     private var lastToday = LocalDate.now()
@@ -83,6 +100,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private var dismissedUpdate = 0L
 
     init {
+        Notifications.update(app, load = false)
         viewModelScope.launch {
             Updater.installResult.collect { msg ->
                 if (msg != null) {
@@ -105,7 +123,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 if (a.revision() != revision) load()
                 else if (ui.error != null) ui = ui.copy(error = null)
             } catch (e: Exception) {
-                ui = ui.copy(error = e.userMessage())
+                if (!signedOutByServer(e)) ui = ui.copy(error = e.userMessage())
             }
         }
     }
@@ -139,8 +157,13 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             revision = rev
             loadedRange = from to to
             ui = ui.copy(persons = persons, events = mergeGroups(events, persons), loading = false, error = null)
+            if (rev != notifiedRevision && ui.notify.enabled) {
+                notifiedRevision = rev
+                Notifications.update(getApplication(), load = true)
+            }
         } catch (e: Exception) {
-            ui = ui.copy(loading = false, error = e.userMessage())
+            ui = ui.copy(loading = false)
+            if (!signedOutByServer(e)) ui = ui.copy(error = e.userMessage())
         }
     }
 
@@ -236,6 +259,8 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 ui = ui.copy(status = a.status())
+                // Ältere Server kennen das noch nicht.
+                runCatching { a.devices() }.onSuccess { ui = ui.copy(devices = it) }
             } catch (e: Exception) {
                 ui = ui.copy(error = e.userMessage())
             }
@@ -248,7 +273,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     val defaultServerUrl: String = BuildConfig.DEFAULT_SERVER_URL
 
     /** Inhalt des QR-Codes, mit dem sich weitere Geräte verbinden. */
-    fun pairingText(): String = Pairing.encode(ui.serverUrl, store.token)
+    fun pairingText(): String = Pairing.encode(ui.serverUrl, store.familyCode)
 
     /** Verbindet mit dem Inhalt eines gescannten QR-Codes. */
     fun connectWithPairing(text: String, onResult: (String?) -> Unit) {
@@ -256,10 +281,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         connect(p.server, p.code, onResult)
     }
 
+    /** Ergänzt https:// und nimmt ohne Eingabe die eingebaute Adresse. */
+    fun normalizeServer(url: String): String {
+        val u = url.trim().trimEnd('/').ifEmpty { BuildConfig.DEFAULT_SERVER_URL }
+        return if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) "https://$u" else u
+    }
+
     /** Prüft die Verbindung und speichert sie bei Erfolg. Liefert null oder eine Fehlermeldung. */
     fun connect(url: String, token: String, onResult: (String?) -> Unit) {
-        var u = url.trim().trimEnd('/').ifEmpty { BuildConfig.DEFAULT_SERVER_URL }
-        if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+        val u = normalizeServer(url)
         val t = token.trim()
         if (u.isEmpty()) {
             onResult("Bitte die Server-Adresse eingeben")
@@ -275,10 +305,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 val client = ApiClient(u, t)
                 val status = client.status()
                 store.serverUrl = u
-                store.token = t
+                store.familyCode = t
+                store.signOut()
                 api = client
                 revision = -1
-                ui = ui.copy(configured = true, serverUrl = u, status = status, busy = false, error = null)
+                ui = ui.copy(configured = true, serverUrl = u, status = status, busy = false, error = null, mePersonId = null, hasFamilyCode = true)
                 onResult(null)
                 load()
             } catch (e: Exception) {
@@ -287,6 +318,98 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---------- Anmeldung mit Microsoft ----------
+
+    /** Öffnet die Microsoft-Anmeldung im Browser. Zurück geht es über [finishLogin]. */
+    fun startLogin(server: String = ui.serverUrl.ifEmpty { defaultServerUrl }) {
+        ui = ui.copy(loginMessage = null)
+        try {
+            MicrosoftLogin.open(getApplication(), store, server)
+        } catch (e: Exception) {
+            ui = ui.copy(loginMessage = e.userMessage())
+        }
+    }
+
+    fun finishLogin(code: String) {
+        val verifier = store.loginVerifier
+        val server = store.loginServer
+        if (verifier == null || server == null) {
+            ui = ui.copy(loginMessage = "Die Anmeldung ist abgelaufen. Bitte nochmal anmelden.")
+            return
+        }
+        store.loginVerifier = null
+        viewModelScope.launch {
+            ui = ui.copy(busy = true, loginMessage = null)
+            try {
+                val t = ApiClient(server, "").deviceToken(code, verifier)
+                // War hier schon jemand angemeldet, dessen Zugang beenden.
+                store.deviceId?.let { old -> runCatching { api?.deleteDevice(old) } }
+                store.serverUrl = server
+                store.signIn(t.token, t.device)
+                api = ApiClient(server, t.token)
+                revision = -1
+                notifiedRevision = -1
+                ui = ui.copy(configured = true, serverUrl = server, busy = false, error = null, mePersonId = t.device.personId)
+                load()
+                loadStatus()
+            } catch (e: Exception) {
+                ui = ui.copy(busy = false, loginMessage = "Anmeldung fehlgeschlagen: ${e.userMessage()}")
+            }
+        }
+    }
+
+    /** Meldet dieses Gerät ab. Mit gespeichertem Familien-Code zeigt es den Kalender weiter an. */
+    fun signOut() {
+        viewModelScope.launch {
+            ui = ui.copy(busy = true)
+            try {
+                store.deviceId?.let { api?.deleteDevice(it) }
+            } catch (e: ApiException) {
+                // 401/404: war schon abgemeldet.
+                if (e.code != 401 && e.code != 404) {
+                    ui = ui.copy(busy = false, error = e.userMessage())
+                    return@launch
+                }
+            } catch (e: Exception) {
+                ui = ui.copy(busy = false, error = e.userMessage())
+                return@launch
+            }
+            ui = ui.copy(busy = false)
+            forgetLogin(null)
+        }
+    }
+
+    /** Meldet ein anderes Gerät ab. */
+    fun removeDevice(id: String) = action({ it.deleteDevice(id) }, { loadStatus() })
+
+    private fun signedOutByServer(e: Exception): Boolean {
+        if (e !is ApiException || e.code != 401 || store.deviceToken.isEmpty()) return false
+        forgetLogin("Dieses Gerät wurde abgemeldet.")
+        return true
+    }
+
+    private fun forgetLogin(message: String?) {
+        store.signOut()
+        val on = store.configured
+        api = if (on) ApiClient(store.serverUrl, store.token) else null
+        revision = -1
+        notifiedRevision = -1
+        ui = ui.copy(mePersonId = null, loginMessage = message, configured = on)
+        if (on) refresh() else ui = ui.copy(persons = emptyList(), events = emptyList(), status = null, devices = emptyList())
+        Notifications.update(getApplication(), load = true)
+        if (on) loadStatus()
+    }
+
+    // ---------- Benachrichtigungen ----------
+
+    fun setNotify(n: NotifySettings) {
+        store.notify = n
+        ui = ui.copy(notify = n)
+        Notifications.update(getApplication(), load = true)
+    }
+
+    fun testNotification() = Notifications.showTest(getApplication())
 
     // ---------- App-Updates ----------
 

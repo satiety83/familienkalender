@@ -1,11 +1,13 @@
 package io.github.satiety83.familienkalender
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -25,18 +27,33 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.satiety83.familienkalender.data.MicrosoftLogin
 import io.github.satiety83.familienkalender.ui.FamilyTheme
 import io.github.satiety83.familienkalender.ui.MainScreen
 import io.github.satiety83.familienkalender.ui.SettingsScreen
 import io.github.satiety83.familienkalender.ui.SetupScreen
 
 class MainActivity : ComponentActivity() {
+    private val vm: FamilyViewModel by viewModels()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLogin(intent)
+    }
+
+    /** Rückkehr aus dem Browser nach der Microsoft-Anmeldung. */
+    private fun handleLogin(intent: Intent) {
+        val code = MicrosoftLogin.codeFrom(intent.data) ?: return
+        intent.data = null
+        vm.finishLogin(code)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleLogin(intent)
         enableEdgeToEdge()
         setContent {
-            val vm: FamilyViewModel = viewModel()
             val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
             val s = vm.ui
 

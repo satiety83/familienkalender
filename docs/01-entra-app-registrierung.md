@@ -78,6 +78,24 @@ MS_CLIENT_SECRET=...
 Danach in der App unter **Einstellungen → Personen** bei jedem Familienmitglied mit eigenem Konto die
 Microsoft-365-Adresse eintragen. Kinder ohne Konto bekommen keine Adresse: ihre Termine bleiben nur in der App.
 
+## Schritt 5: Anmeldung in der App erlauben
+
+Damit sich jede Person in der App mit ihrem Microsoft-Konto anmelden kann, muss Microsoft die Adresse
+eures Servers kennen:
+
+1. In Entra **App-Registrierungen → Familienkalender → Authentifizierung → Plattform hinzufügen → Web**
+2. Umleitungs-URI: `https://<eure-server-adresse>/auth/callback`
+   (genau die Adresse, mit der sich die App verbindet; die Häkchen darunter bleiben leer)
+3. **Konfigurieren**
+
+Fragt Microsoft beim ersten Anmelden nach einer Zustimmung, meldet sich zuerst der Admin an und stimmt
+für die Organisation zu. Die App erfährt dabei nur Name und Adresse, nie das Kennwort.
+
+Angemeldet wird nur, wessen Adresse unter **Einstellungen → Personen** eingetragen ist. Wer wo angemeldet ist,
+steht unter **Einstellungen → Angemeldet als**; dort lassen sich auch andere Geräte abmelden. Ein Gerät, das
+zusätzlich mit dem Familien-Code verbunden wurde, zeigt den Kalender danach weiter an. Bei einem verlorenen
+Handy deshalb auch `FAMILY_TOKEN` ändern.
+
 ## So funktioniert der Abgleich
 
 - Jede Minute (einstellbar mit `SYNC_INTERVAL_SECONDS`) und sofort nach jeder Änderung in der App.

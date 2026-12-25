@@ -41,7 +41,7 @@ class ApiClient(baseUrl: String, private val token: String) {
         val req = Request.Builder()
             .url(base + path)
             // URL-kodiert, damit auch Umlaute und Sonderzeichen im Familien-Code gehen.
-            .header("Authorization", "Bearer ${java.net.URLEncoder.encode(token, "UTF-8")}")
+            .apply { if (token.isNotEmpty()) header("Authorization", "Bearer ${enc(token)}") }
             .method(method, reqBody)
             .build()
         http.newCall(req).execute().use { resp ->
@@ -60,6 +60,12 @@ class ApiClient(baseUrl: String, private val token: String) {
     suspend fun revision(): Long = json.decodeFromString<Revision>(request("GET", "/api/revision")).revision
     suspend fun sync() { request("POST", "/api/sync") }
 
+    /** Schließt die Microsoft-Anmeldung ab (braucht noch keinen Zugang). */
+    suspend fun deviceToken(code: String, verifier: String): DeviceToken =
+        json.decodeFromString(request("POST", "/auth/token", json.encodeToString(DeviceTokenRequest(code, verifier))))
+    suspend fun devices(): List<Device> = json.decodeFromString(request("GET", "/api/devices"))
+    suspend fun deleteDevice(id: String) { request("DELETE", "/api/devices/$id") }
+
     suspend fun persons(): List<Person> = json.decodeFromString(request("GET", "/api/persons"))
     suspend fun createPerson(p: Person): Person = json.decodeFromString(request("POST", "/api/persons", json.encodeToString(p)))
     suspend fun updatePerson(p: Person): Person = json.decodeFromString(request("PUT", "/api/persons/${p.id}", json.encodeToString(p)))
@@ -75,7 +81,7 @@ class ApiClient(baseUrl: String, private val token: String) {
 /** Verständliche Fehlermeldung für die Anzeige. */
 fun Throwable.userMessage(): String = when (this) {
     is ApiException -> when (code) {
-        401 -> "Der Familien-Code stimmt nicht"
+        401 -> message ?: "Zugang abgelehnt"
         429 -> "Zu viele falsche Versuche. Bitte 15 Minuten warten."
         404 -> message ?: "Nicht gefunden"
         else -> message ?: "Serverfehler ($code)"

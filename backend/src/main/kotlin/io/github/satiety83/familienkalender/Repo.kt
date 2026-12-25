@@ -55,6 +55,8 @@ class Repo(private val db: Db) {
                 if (p.email != null) PENDING_CREATE else LOCAL, c.nextRev(), id,
             )
             c.exec("DELETE FROM sync_state WHERE person_id = ?", id)
+            // Andere Adresse = anderes Konto: angemeldete Geräte müssen sich neu anmelden.
+            c.exec("DELETE FROM devices WHERE person_id = ?", id)
         }
         PersonRow(id, p.name, p.color, p.email, p.sortOrder)
     }
@@ -63,6 +65,29 @@ class Repo(private val db: Db) {
     suspend fun deletePerson(id: UUID) = db.tx { c ->
         if (c.exec("DELETE FROM persons WHERE id = ?", id) == 0) throw NotFound("Person nicht gefunden")
         c.nextRev()
+    }
+
+    // ---------- Angemeldete Geräte ----------
+
+    suspend fun createDevice(personId: UUID, name: String, tokenHash: String): DeviceRow = db.tx { c ->
+        val id = UUID.randomUUID()
+        c.exec("INSERT INTO devices (id, person_id, name, token_hash) VALUES (?, ?, ?, ?)", id, personId, name, tokenHash)
+        c.query("SELECT * FROM devices WHERE id = ?", id) { it.toDevice() }.first()
+    }
+
+    /** Gerät zum Schlüssel; merkt sich (höchstens alle 5 Minuten), wann es zuletzt da war. */
+    suspend fun deviceByToken(tokenHash: String): DeviceRow? = db.tx { c ->
+        c.query("SELECT * FROM devices WHERE token_hash = ?", tokenHash) { it.toDevice() }.firstOrNull()?.also {
+            if (it.lastSeen.isBefore(Instant.now().minusSeconds(300))) c.exec("UPDATE devices SET last_seen = now() WHERE id = ?", it.id)
+        }
+    }
+
+    suspend fun listDevices(): List<DeviceRow> = db.tx { c ->
+        c.query("SELECT * FROM devices ORDER BY created_at") { it.toDevice() }
+    }
+
+    suspend fun deleteDevice(id: UUID) = db.tx { c ->
+        if (c.exec("DELETE FROM devices WHERE id = ?", id) == 0) throw NotFound("Gerät nicht gefunden")
     }
 
     // ---------- Termine ----------

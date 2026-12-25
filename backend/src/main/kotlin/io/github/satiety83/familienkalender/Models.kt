@@ -62,6 +62,24 @@ data class StatusDto(
 )
 
 @Serializable
+data class DeviceTokenRequest(val code: String, val verifier: String)
+
+@Serializable
+data class DeviceTokenDto(val token: String, val device: DeviceDto)
+
+/** Ein Gerät, auf dem sich eine Person mit ihrem Microsoft-Konto angemeldet hat. */
+@Serializable
+data class DeviceDto(
+    val id: String,
+    val personId: String,
+    val name: String,
+    val createdAt: String,
+    val lastSeen: String,
+    /** Das Gerät, das gerade fragt. */
+    val current: Boolean = false,
+)
+
+@Serializable
 data class ErrorDto(val error: String)
 
 // ---------- intern ----------
@@ -82,6 +100,11 @@ data class PersonRow(
     val sortOrder: Int,
 ) {
     fun toDto() = PersonDto(id.toString(), name, color, email, sortOrder)
+}
+
+data class DeviceRow(val id: UUID, val personId: UUID, val name: String, val createdAt: Instant, val lastSeen: Instant) {
+    fun toDto(current: Boolean = false) =
+        DeviceDto(id.toString(), personId.toString(), name, createdAt.toString(), lastSeen.toString(), current)
 }
 
 data class EventRow(

@@ -9,9 +9,8 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.auth.Authentication
-import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.AuthenticationFailedCause
+import io.ktor.server.auth.principal
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
@@ -38,7 +37,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.4.1"
+const val VERSION = "0.5.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -81,27 +80,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
         }
     }
     val guard = LoginGuard()
-    install(Authentication) {
-        // Eigene Prüfung statt bearer(): Ktors Parser lehnt Codes mit Leerzeichen, Komma usw. ab.
-        provider("family") {
-            authenticate { ctx ->
-                val call = ctx.call
-                val client = guard.clientOf(call)
-                val given = call.request.headers[HttpHeaders.Authorization]
-                    ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)
-                if (given != null && familyCodeMatches(given, cfg.familyToken)) {
-                    guard.success(client)
-                    ctx.principal(UserIdPrincipal("familie"))
-                } else {
-                    if (given != null) guard.failure(client)
-                    ctx.challenge("family", AuthenticationFailedCause.InvalidCredentials) { challenge, c ->
-                        c.respond(HttpStatusCode.Unauthorized, ErrorDto("Familien-Code fehlt oder ist falsch"))
-                        challenge.complete()
-                    }
-                }
-            }
-        }
-    }
+    install(Authentication) { register(FamilyAuth(cfg, repo, guard)) }
     // Gesperrte Adressen bekommen 429, bevor der Code überhaupt geprüft wird.
     intercept(ApplicationCallPipeline.Plugins) {
         if (!call.request.uri.startsWith("/api/") || call.request.uri.startsWith("/api/health")) return@intercept
@@ -119,6 +98,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
     routing {
         get("/api/health") { call.respond(mapOf("ok" to "true")) }
         appRoutes(app)
+        authRoutes(MicrosoftLogin(cfg, repo))
 
         authenticate("family") {
             route("/api") {
@@ -130,6 +110,16 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, app: AppRelea
                 post("/sync") {
                     sync.requestSync()
                     call.respond(HttpStatusCode.Accepted, mapOf("ok" to "true"))
+                }
+
+                // ----- Angemeldete Geräte -----
+                get("/devices") {
+                    val own = call.principal<Caller>()?.device?.id
+                    call.respond(repo.listDevices().map { it.toDto(current = it.id == own) })
+                }
+                delete("/devices/{id}") {
+                    repo.deleteDevice(call.uuidParam())
+                    call.respond(HttpStatusCode.NoContent)
                 }
 
                 // ----- Personen -----

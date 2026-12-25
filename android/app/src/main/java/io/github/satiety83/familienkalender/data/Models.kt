@@ -65,5 +65,23 @@ data class Status(
     val syncBusy: Boolean = false,
 )
 
+/** Ein Gerät, auf dem sich eine Person mit ihrem Microsoft-Konto angemeldet hat. */
+@Serializable
+data class Device(
+    val id: String,
+    val personId: String,
+    val name: String,
+    val createdAt: String,
+    val lastSeen: String,
+    /** Dieses Gerät. */
+    val current: Boolean = false,
+)
+
+@Serializable
+data class DeviceTokenRequest(val code: String, val verifier: String)
+
+@Serializable
+data class DeviceToken(val token: String, val device: Device)
+
 @Serializable
 data class ApiError(val error: String)
