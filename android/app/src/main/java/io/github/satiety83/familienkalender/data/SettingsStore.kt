@@ -97,6 +97,15 @@ class SettingsStore(context: Context) {
         if (ids == null) remove("widget_$widgetId") else putStringSet("widget_$widgetId", ids)
     }
 
+    /** Übernimmt das Widget die Farben des Handys (ab Android 12)? */
+    fun widgetSystemColors(widgetId: Int): Boolean = prefs.getBoolean("widgetColors_$widgetId", true)
+    fun setWidgetSystemColors(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetColors_$widgetId", on) }
+
+    fun forgetWidget(widgetId: Int) = prefs.edit {
+        remove("widget_$widgetId")
+        remove("widgetColors_$widgetId")
+    }
+
     var viewMode: String?
         get() = prefs.getString("viewMode", null)
         set(v) = prefs.edit { putString("viewMode", v) }

@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +92,7 @@ class WidgetConfigActivity : ComponentActivity() {
         var persons by remember { mutableStateOf(Notifications.readCache(this)?.persons.orEmpty()) }
         var error by remember { mutableStateOf<String?>(null) }
         var chosen by rememberSaveable { mutableStateOf(store.widgetPersons(id)?.toList()) }
+        var systemColors by rememberSaveable { mutableStateOf(store.widgetSystemColors(id)) }
         LaunchedEffect(Unit) {
             try {
                 persons = ApiClient(store.serverUrl, store.token).persons()
@@ -120,6 +122,23 @@ class WidgetConfigActivity : ComponentActivity() {
                 Text(p.name, style = MaterialTheme.typography.titleMedium)
             }
         }
+        if (Widgets.canUseSystemColors) {
+            Row(
+                Modifier.fillMaxWidth().clickable { systemColors = !systemColors }.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Farben vom Handy übernehmen", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Passend zum Hintergrundbild. Termine behalten die Farben der Personen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = systemColors, onCheckedChange = { systemColors = it })
+            }
+        }
         Text(
             "Geburtstage zeigt das Widget immer. Größer oder kleiner ziehen geht nach langem Drücken auf das Widget.",
             style = MaterialTheme.typography.bodySmall,
@@ -131,6 +150,7 @@ class WidgetConfigActivity : ComponentActivity() {
             onClick = {
                 // Alle ausgewählt: später angelegte Personen sind dann automatisch dabei.
                 if (persons.isNotEmpty()) store.setWidgetPersons(id, selected.toSet().takeIf { it.size < all.size })
+                store.setWidgetSystemColors(id, systemColors)
                 Notifications.update(this, load = true)
                 onDone()
             },

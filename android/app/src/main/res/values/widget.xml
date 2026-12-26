@@ -1,9 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Farben des Widgets; nachts gelten die aus values-night (außer die App ist fest auf hell oder dunkel gestellt). -->
+<!--
+    Farben des Widgets. Ohne Endung: folgt dem Gerät (nachts gilt values-night), _light/_dark: fest.
+    widget_dyn_…: vom Handy übernommen (Android 12+, siehe values-v31), hier nur der Ersatz für ältere Geräte.
+-->
 <resources>
-    <color name="widget_bg">#FFF7F8FC</color>
-    <color name="widget_text">#FF1B1B21</color>
-    <color name="widget_muted">#FF4A5060</color>
-    <color name="widget_accent">#FF3557A6</color>
+    <color name="widget_bg">@color/widget_bg_light</color>
+    <color name="widget_text">@color/widget_text_light</color>
+    <color name="widget_muted">@color/widget_muted_light</color>
+    <color name="widget_accent">@color/widget_accent_light</color>
+
+    <color name="widget_bg_light">#FFF7F8FC</color>
+    <color name="widget_text_light">#FF1B1B21</color>
+    <color name="widget_muted_light">#FF4A5060</color>
+    <color name="widget_accent_light">#FF3557A6</color>
+
+    <color name="widget_bg_dark">#FF11141B</color>
+    <color name="widget_text_dark">#FFE4E6EE</color>
+    <color name="widget_muted_dark">#FFB9BFCE</color>
+    <color name="widget_accent_dark">#FFAFC4FF</color>
+
+    <color name="widget_dyn_bg">@color/widget_dyn_bg_light</color>
+    <color name="widget_dyn_text">@color/widget_dyn_text_light</color>
+    <color name="widget_dyn_muted">@color/widget_dyn_muted_light</color>
+    <color name="widget_dyn_accent">@color/widget_dyn_accent_light</color>
+
+    <color name="widget_dyn_bg_light">@color/widget_bg_light</color>
+    <color name="widget_dyn_text_light">@color/widget_text_light</color>
+    <color name="widget_dyn_muted_light">@color/widget_muted_light</color>
+    <color name="widget_dyn_accent_light">@color/widget_accent_light</color>
+    <color name="widget_dyn_bg_dark">@color/widget_bg_dark</color>
+    <color name="widget_dyn_text_dark">@color/widget_text_dark</color>
+    <color name="widget_dyn_muted_dark">@color/widget_muted_dark</color>
+    <color name="widget_dyn_accent_dark">@color/widget_accent_dark</color>
+
     <string name="widget_description">Die Termine von heute und den nächsten Tagen</string>
 </resources>

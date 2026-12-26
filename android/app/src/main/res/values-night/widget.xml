@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_bg">#FF11141B</color>
-    <color name="widget_text">#FFE4E6EE</color>
-    <color name="widget_muted">#FFB9BFCE</color>
-    <color name="widget_accent">#FFAFC4FF</color>
+    <color name="widget_bg">@color/widget_bg_dark</color>
+    <color name="widget_text">@color/widget_text_dark</color>
+    <color name="widget_muted">@color/widget_muted_dark</color>
+    <color name="widget_accent">@color/widget_accent_dark</color>
+    <color name="widget_dyn_bg">@color/widget_dyn_bg_dark</color>
+    <color name="widget_dyn_text">@color/widget_dyn_text_dark</color>
+    <color name="widget_dyn_muted">@color/widget_dyn_muted_dark</color>
+    <color name="widget_dyn_accent">@color/widget_dyn_accent_dark</color>
 </resources>

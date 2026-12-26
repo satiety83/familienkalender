@@ -52,7 +52,7 @@ class CalendarWidget : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, ids: IntArray) {
         val store = SettingsStore(context)
-        ids.forEach { store.setWidgetPersons(it, null) }
+        ids.forEach { store.forgetWidget(it) }
         // Beendet auch das regelmäßige Laden, wenn es niemand mehr braucht.
         val pending = goAsync()
         Notifications.update(context, load = false) { pending.finish() }
@@ -75,11 +75,40 @@ object Widgets {
 
     fun exist(context: Context): Boolean = ids(context).isNotEmpty()
 
-    /** Feste Farben, wenn die App nicht dem Gerät folgt; sonst wählt Android sie passend aus. */
+    /** Farben als Ressourcen, damit der Startbildschirm sie bei neuem Hintergrundbild oder nachts selbst anpasst. */
     private class Look(val background: Int, val text: Int, val muted: Int, val accent: Int)
 
-    private val lightLook = Look(R.drawable.widget_bg_light, 0xFF1B1B21.toInt(), 0xFF4A5060.toInt(), BLUE)
-    private val darkLook = Look(R.drawable.widget_bg_dark, 0xFFE4E6EE.toInt(), 0xFFB9BFCE.toInt(), 0xFFAFC4FF.toInt())
+    private val autoLook = Look(R.drawable.widget_bg, R.color.widget_text, R.color.widget_muted, R.color.widget_accent)
+    private val lightLook = Look(R.drawable.widget_bg_light, R.color.widget_text_light, R.color.widget_muted_light, R.color.widget_accent_light)
+    private val darkLook = Look(R.drawable.widget_bg_dark, R.color.widget_text_dark, R.color.widget_muted_dark, R.color.widget_accent_dark)
+
+    private val dynAutoLook = Look(R.drawable.widget_dyn_bg, R.color.widget_dyn_text, R.color.widget_dyn_muted, R.color.widget_dyn_accent)
+    private val dynLightLook =
+        Look(R.drawable.widget_dyn_bg_light, R.color.widget_dyn_text_light, R.color.widget_dyn_muted_light, R.color.widget_dyn_accent_light)
+    private val dynDarkLook =
+        Look(R.drawable.widget_dyn_bg_dark, R.color.widget_dyn_text_dark, R.color.widget_dyn_muted_dark, R.color.widget_dyn_accent_dark)
+
+    /** Farben des Handys gibt es ab Android 12. */
+    val canUseSystemColors = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    /** [dark]: null = wie das Gerät. */
+    private fun look(dynamic: Boolean, dark: Boolean?): Look = if (dynamic && canUseSystemColors) when (dark) {
+        null -> dynAutoLook
+        true -> dynDarkLook
+        false -> dynLightLook
+    } else when (dark) {
+        null -> autoLook
+        true -> darkLook
+        false -> lightLook
+    }
+
+    private fun RemoteViews.color(context: Context, view: Int, method: String, color: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setColor(view, method, color)
+        // Ältere Geräte: Steht dieselbe Farbe schon im Layout, dort lassen, damit sie nachts von selbst wechselt.
+        else if (color != R.color.widget_text && color != R.color.widget_muted && color != R.color.widget_accent) {
+            setInt(view, method, context.getColor(color))
+        }
+    }
 
     /** Zeichnet alle Widgets neu und stellt den Wecker für die nächste Änderung (Termin vorbei, neuer Tag, abends dunkel). */
     internal fun render(context: Context, store: SettingsStore, cache: FamilyCache?) {
@@ -92,7 +121,6 @@ object Widgets {
         val now = Instant.now()
         val today = LocalDate.now(zone)
         val mode = store.darkMode?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() } ?: DarkMode.SYSTEM
-        val look = mode.fixedDark()?.let { if (it) darkLook else lightLook }
 
         val days = if (cache == null) emptyList() else {
             val events = mergeGroups(cache.events, cache.persons)
@@ -104,7 +132,9 @@ object Widgets {
             }
         }
         val manager = AppWidgetManager.getInstance(context)
-        for (id in ids) manager.updateAppWidget(id, widget(context, id, store, cache, days, today, now, zone, look))
+        for (id in ids) {
+            manager.updateAppWidget(id, widget(context, id, store, cache, days, today, now, zone, look(store.widgetSystemColors(id), mode.fixedDark())))
+        }
 
         val next = buildList {
             add(today.plusDays(1).atStartOfDay(zone).toInstant())
@@ -116,7 +146,7 @@ object Widgets {
 
     private fun widget(
         context: Context, id: Int, store: SettingsStore, cache: FamilyCache?, days: List<Pair<LocalDate, List<DayCard>>>,
-        today: LocalDate, now: Instant, zone: ZoneId, look: Look?,
+        today: LocalDate, now: Instant, zone: ZoneId, look: Look,
     ): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.widget)
         val stale = cache != null && cache.loadedAt > 0 && Duration.between(Instant.ofEpochMilli(cache.loadedAt), now) > STALE
@@ -124,12 +154,10 @@ object Widgets {
             R.id.widget_title,
             today.format(titleFmt) + if (stale) " (Stand ${Instant.ofEpochMilli(cache!!.loadedAt).atZone(zone).format(staleFmt)})" else "",
         )
-        look?.let {
-            v.setInt(android.R.id.background, "setBackgroundResource", it.background)
-            v.setTextColor(R.id.widget_title, it.text)
-            v.setTextColor(R.id.widget_add, it.accent)
-            v.setTextColor(R.id.widget_message, it.muted)
-        }
+        v.setInt(android.R.id.background, "setBackgroundResource", look.background)
+        v.color(context, R.id.widget_title, "setTextColor", look.text)
+        v.color(context, R.id.widget_add, "setTextColor", look.accent)
+        v.color(context, R.id.widget_message, "setTextColor", look.muted)
         v.setOnClickPendingIntent(R.id.widget_title, openIntent(context, OPEN_DAY, today))
         v.setOnClickPendingIntent(R.id.widget_message, openIntent(context, OPEN_DAY, today))
         v.setOnClickPendingIntent(R.id.widget_add, openIntent(context, OPEN_NEW, null))
@@ -152,7 +180,7 @@ object Widgets {
     }
 
     private fun rows(
-        context: Context, cache: FamilyCache, days: List<Pair<LocalDate, List<DayCard>>>, only: Set<String>?, today: LocalDate, look: Look?,
+        context: Context, cache: FamilyCache, days: List<Pair<LocalDate, List<DayCard>>>, only: Set<String>?, today: LocalDate, look: Look,
     ): List<RemoteViews> {
         val persons = cache.persons.associateBy { it.id ?: "" }
         val out = mutableListOf<RemoteViews>()
@@ -168,10 +196,10 @@ object Widgets {
             }
             out += RemoteViews(context.packageName, R.layout.widget_day).apply {
                 setTextViewText(R.id.widget_day, head)
-                look?.let { setTextColor(R.id.widget_day, it.accent) }
+                color(context, R.id.widget_day, "setTextColor", look.accent)
                 setOnClickFillInIntent(R.id.widget_day, dayExtra(day))
             }
-            birthdays.forEach { out += card(context, "🎂 " + it.label(day.year), null, listOf(BLUE), day, look) }
+            birthdays.forEach { out += card(context, "🎂 " + it.label(day.year), null, null, day, look) }
             cards.forEach { c ->
                 val people = c.personIds.mapNotNull { persons[it] }
                 val place = c.events.firstNotNullOfOrNull { e -> e.location?.trim()?.ifEmpty { null } }
@@ -185,18 +213,21 @@ object Widgets {
         return out
     }
 
-    private fun card(context: Context, title: String, info: String?, colors: List<Int>, day: LocalDate, look: Look?) =
+    /** [colors]: Farben der Personen; null = Geburtstag, in der Farbe des Widgets. */
+    private fun card(context: Context, title: String, info: String?, colors: List<Int>?, day: LocalDate, look: Look) =
         RemoteViews(context.packageName, R.layout.widget_event).apply {
             setTextViewText(R.id.widget_event_title, title)
             setTextViewText(R.id.widget_event_info, info.orEmpty())
             setViewVisibility(R.id.widget_event_info, if (info == null) View.GONE else View.VISIBLE)
-            look?.let {
-                setTextColor(R.id.widget_event_title, it.text)
-                setTextColor(R.id.widget_event_info, it.muted)
-            }
-            setImageViewBitmap(R.id.widget_tint, gradient(colors, horizontal = true))
+            color(context, R.id.widget_event_title, "setTextColor", look.text)
+            color(context, R.id.widget_event_info, "setTextColor", look.muted)
+            setImageViewBitmap(R.id.widget_tint, gradient(colors ?: listOf(BLUE), horizontal = true))
             setInt(R.id.widget_tint, "setImageAlpha", 60)
-            setImageViewBitmap(R.id.widget_stripe, gradient(colors, horizontal = false))
+            setImageViewBitmap(R.id.widget_stripe, gradient(colors ?: listOf(BLUE), horizontal = false))
+            for (v in listOf(R.id.widget_tint, R.id.widget_stripe)) {
+                // Immer setzen: Der Startbildschirm verwendet Zeilen wieder, ein alter Filter bliebe sonst stehen.
+                if (colors == null) color(context, v, "setColorFilter", look.accent) else setInt(v, "setColorFilter", 0)
+            }
             setOnClickFillInIntent(R.id.widget_row, dayExtra(day))
         }
 
