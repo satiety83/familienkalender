@@ -44,6 +44,8 @@ data class UiState(
     val events: List<Event> = emptyList(),
     val birthdays: List<Birthday> = emptyList(),
     val selectedDate: LocalDate = LocalDate.now(),
+    /** Zählt jeden Sprung zu einem Datum, auch zum selben („Heute“ nach dem Scrollen). */
+    val dateJumps: Int = 0,
     val mode: ViewMode? = null,
     val hiddenPersons: Set<String> = emptySet(),
     val loading: Boolean = false,
@@ -177,19 +179,16 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Navigation ----------
 
     fun setDate(date: LocalDate) {
-        ui = ui.copy(selectedDate = date)
+        ui = ui.copy(selectedDate = date, dateJumps = ui.dateJumps + 1)
         val r = loadedRange
         val (needFrom, needTo) = date.with(DayOfWeek.MONDAY) to date.with(DayOfWeek.MONDAY).plusDays(35)
         if (r == null || needFrom.isBefore(r.first) || needTo.isAfter(r.second)) refresh()
     }
 
-    fun shift(forward: Boolean) {
+    /** [mode]: die angezeigte Ansicht; [UiState.mode] ist leer, solange niemand eine gewählt hat. */
+    fun shift(forward: Boolean, mode: ViewMode) {
         val d = ui.selectedDate
-        val step = when (ui.mode) {
-            ViewMode.WEEK -> 7L
-            ViewMode.AGENDA -> 7L
-            else -> 1L
-        }
+        val step = if (mode == ViewMode.DAY) 1L else 7L
         setDate(if (forward) d.plusDays(step) else d.minusDays(step))
     }
 

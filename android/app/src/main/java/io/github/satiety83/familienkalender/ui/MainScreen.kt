@@ -236,7 +236,7 @@ private fun TabletHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onAdd:
             )
         }
         Spacer(Modifier.weight(1f))
-        NavButtons(vm)
+        NavButtons(mode, vm)
         Spacer(Modifier.width(16.dp))
         ModeChips(mode, vm)
         Spacer(Modifier.width(16.dp))
@@ -274,7 +274,7 @@ private fun PhoneHeader(s: UiState, mode: ViewMode, vm: FamilyViewModel, onSearc
             HeaderIcon("⚙", "Einstellungen", onSettings)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NavButtons(vm)
+            NavButtons(mode, vm)
             Spacer(Modifier.weight(1f))
             ModeChips(mode, vm, phone = true)
         }
@@ -290,11 +290,11 @@ private fun HeaderIcon(symbol: String, description: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun NavButtons(vm: FamilyViewModel) {
+private fun NavButtons(mode: ViewMode, vm: FamilyViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { vm.shift(false) }) { Text("‹", fontSize = 26.sp) }
+        TextButton(onClick = { vm.shift(false, mode) }) { Text("‹", fontSize = 26.sp) }
         OutlinedButton(onClick = { vm.setDate(LocalDate.now()) }) { Text("Heute") }
-        TextButton(onClick = { vm.shift(true) }) { Text("›", fontSize = 26.sp) }
+        TextButton(onClick = { vm.shift(true, mode) }) { Text("›", fontSize = 26.sp) }
     }
 }
 
