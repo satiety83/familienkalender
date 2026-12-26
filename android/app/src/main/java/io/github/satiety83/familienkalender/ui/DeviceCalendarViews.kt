@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -56,6 +57,7 @@ internal fun DeviceCalendarSection(vm: FamilyViewModel) {
     var denied by remember { mutableStateOf(false) }
     var resumed by remember { mutableIntStateOf(0) }
     var all by remember { mutableStateOf<List<DeviceCalendar>?>(null) }
+    var coloring by remember { mutableStateOf<DeviceCalendar?>(null) }
     // Nach Rückkehr aus den Android-Einstellungen oder Outlook neu lesen.
     LifecycleResumeEffect(Unit) {
         allowed = DeviceCalendars.allowed(context)
@@ -96,11 +98,12 @@ internal fun DeviceCalendarSection(vm: FamilyViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = on, onCheckedChange = { vm.setDeviceCalendar(c, it) })
-                    PersonDot(c.color.toColor())
+                    PersonDot((s.deviceCalendarColors[c.id.toString()] ?: c.color).toColor())
                     Column(Modifier.weight(1f)) {
                         Text(c.name)
                         if (!c.synced) Hint("Wird auf dem Handy nicht abgeglichen, bleibt daher vielleicht leer.")
                     }
+                    if (on) TextButton(onClick = { coloring = c }) { Text("Farbe") }
                 }
             }
         }
@@ -108,6 +111,35 @@ internal fun DeviceCalendarSection(vm: FamilyViewModel) {
         Hint(
             "Dein Kalender fehlt? In der Outlook-App in den Einstellungen des Kontos „Kalender synchronisieren“ einschalten. " +
                 "Kalender aus einem Arbeitsprofil (Apps mit Koffer-Symbol) gibt Android nicht heraus."
+        )
+    }
+
+    coloring?.let { c ->
+        val own = s.deviceCalendarColors[c.id.toString()]
+        fun choose(color: String?) {
+            vm.setDeviceCalendarColor(c, color)
+            coloring = null
+        }
+        AlertDialog(
+            onDismissRequest = { coloring = null },
+            title = { Text("Farbe für „${c.name}“") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PERSON_COLORS.forEach { p -> ColorChoice(p, p == own) { choose(p) } }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { choose(null) },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ColorChoice(c.color, own == null) { choose(null) }
+                        Text("Farbe vom Handy")
+                    }
+                    Hint("Gilt nur in dieser App, auch im Widget. In deiner Kalender-App ändert sich nichts.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { coloring = null }) { Text("Abbrechen") } },
         )
     }
 }

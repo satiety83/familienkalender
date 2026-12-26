@@ -358,6 +358,23 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
     }
 }
 
+/** Runder Farbknopf, der ausgewählte mit Rand. */
+@Composable
+internal fun ColorChoice(color: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(color.toColor())
+            .border(
+                width = if (selected) 3.dp else 0.dp,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                shape = CircleShape,
+            )
+            .clickable(onClick = onClick),
+    )
+}
+
 @Composable
 private fun PersonDialog(
     person: Person,
@@ -394,20 +411,7 @@ private fun PersonDialog(
                 )
                 Text("Farbe", style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(PERSON_COLORS) { c ->
-                        Box(
-                            Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(c.toColor())
-                                .border(
-                                    width = if (c.equals(color, ignoreCase = true)) 3.dp else 0.dp,
-                                    color = if (c.equals(color, ignoreCase = true)) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                    shape = CircleShape,
-                                )
-                                .clickable { color = c },
-                        )
-                    }
+                    items(PERSON_COLORS) { c -> ColorChoice(c, c.equals(color, ignoreCase = true)) { color = c } }
                 }
                 if (person.id != null) {
                     TextButton(onClick = { confirmDelete = true }) {

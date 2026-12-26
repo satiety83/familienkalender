@@ -77,6 +77,8 @@ data class UiState(
     val widgetRequest: Widgets.Request? = null,
     /** Angehakte Kalender dieses Handys. */
     val deviceCalendarIds: Set<String> = emptySet(),
+    /** Selbst gewählte Farben dieser Kalender. */
+    val deviceCalendarColors: Map<String, String> = emptyMap(),
     /** Dieselben Kalender mit Name und Farbe, wie Personen angezeigt. */
     val calendars: List<Person> = emptyList(),
     /** Ihre Termine: nur zum Ansehen, nur auf diesem Gerät. */
@@ -106,6 +108,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             hasFamilyCode = store.familyCode.isNotEmpty(),
             notify = store.notify,
             deviceCalendarIds = store.deviceCalendars,
+            deviceCalendarColors = store.deviceCalendarColors,
         )
     )
         private set
@@ -220,6 +223,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         ui = ui.copy(deviceCalendarIds = store.deviceCalendars)
         // Neu angehakt heißt: anzeigen, auch wenn er früher ausgeblendet war.
         c.asPerson().id?.let { if (on && it in ui.hiddenPersons) togglePerson(it) }
+        refreshDeviceCalendars()
+        Notifications.update(getApplication(), load = false)
+    }
+
+    /** [color]: null = wieder die Farbe vom Handy. */
+    fun setDeviceCalendarColor(c: DeviceCalendar, color: String?) {
+        val id = c.id.toString()
+        store.deviceCalendarColors = if (color == null) store.deviceCalendarColors - id else store.deviceCalendarColors + (id to color)
+        ui = ui.copy(deviceCalendarColors = store.deviceCalendarColors)
         refreshDeviceCalendars()
         Notifications.update(getApplication(), load = false)
     }

@@ -44,7 +44,7 @@ object DeviceCalendars {
     fun allowed(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-    /** Alle Kalender auf dem Handy, auch nicht ausgewählte. */
+    /** Alle Kalender auf dem Handy, auch nicht ausgewählte, mit der Farbe vom Handy. */
     fun all(context: Context): List<DeviceCalendar> = query(
         context, Calendars.CONTENT_URI,
         arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME, Calendars.CALENDAR_COLOR, Calendars.SYNC_EVENTS),
@@ -63,7 +63,9 @@ object DeviceCalendars {
     /** Die in den Einstellungen ausgewählten Kalender, die es noch gibt. */
     fun chosen(context: Context, store: SettingsStore): List<DeviceCalendar> {
         val ids = store.deviceCalendars
-        return if (ids.isEmpty()) emptyList() else all(context).filter { it.id.toString() in ids }
+        if (ids.isEmpty()) return emptyList()
+        val colors = store.deviceCalendarColors
+        return all(context).filter { it.id.toString() in ids }.map { it.copy(color = colors[it.id.toString()] ?: it.color) }
     }
 
     fun events(context: Context, calendars: List<DeviceCalendar>, from: Instant, to: Instant): List<Event> {

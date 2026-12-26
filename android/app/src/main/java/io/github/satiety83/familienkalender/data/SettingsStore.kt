@@ -96,6 +96,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getStringSet("deviceCalendars", null)?.toSet() ?: emptySet()
         set(v) = prefs.edit { putStringSet("deviceCalendars", v) }
 
+    /** Selbst gewählte Farben der Handy-Kalender (Nummer → Farbe); ohne Eintrag gilt die Farbe vom Handy. */
+    var deviceCalendarColors: Map<String, String>
+        get() = runCatching { ApiClient.json.decodeFromString<Map<String, String>>(prefs.getString("deviceCalendarColors", "{}")!!) }.getOrDefault(emptyMap())
+        set(v) = prefs.edit { putString("deviceCalendarColors", ApiClient.json.encodeToString(v)) }
+
     /** Personen, deren Termine ein Widget zeigt; null = alle. */
     fun widgetPersons(widgetId: Int): Set<String>? = prefs.getStringSet("widget_$widgetId", null)?.toSet()
     fun setWidgetPersons(widgetId: Int, ids: Set<String>?) = prefs.edit {
@@ -106,14 +111,18 @@ class SettingsStore(context: Context) {
     fun widgetSystemColors(widgetId: Int): Boolean = prefs.getBoolean("widgetColors_$widgetId", true)
     fun setWidgetSystemColors(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetColors_$widgetId", on) }
 
-    /** Zeigt das Widget auch die ausgewählten Kalender vom Handy? */
-    fun widgetDeviceCalendars(widgetId: Int): Boolean = prefs.getBoolean("widgetDevice_$widgetId", false)
-    fun setWidgetDeviceCalendars(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetDevice_$widgetId", on) }
+    /**
+     * Zeigt das Widget auch die ausgewählten Kalender vom Handy? Ja, solange es niemand ausschaltet.
+     * (In 0.9.0 war das unter „widgetDevice_“ anfangs aus und wird deshalb nicht übernommen.)
+     */
+    fun widgetDeviceCalendars(widgetId: Int): Boolean = prefs.getBoolean("widgetPhone_$widgetId", true)
+    fun setWidgetDeviceCalendars(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetPhone_$widgetId", on) }
 
     fun forgetWidget(widgetId: Int) = prefs.edit {
         remove("widget_$widgetId")
         remove("widgetColors_$widgetId")
         remove("widgetDevice_$widgetId")
+        remove("widgetPhone_$widgetId")
     }
 
     var viewMode: String?
