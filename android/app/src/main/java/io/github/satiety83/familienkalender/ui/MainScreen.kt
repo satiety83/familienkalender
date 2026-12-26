@@ -78,6 +78,17 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         editing = newEventDraft(day, pid)
     }
 
+    // Vom Widget geöffnet: Tag zeigen oder, sobald die Personen geladen sind, einen neuen Termin anlegen.
+    LaunchedEffect(s.widgetRequest, s.persons.isEmpty()) {
+        val r = s.widgetRequest ?: return@LaunchedEffect
+        searching = false
+        if (r.newEvent) {
+            if (s.persons.isEmpty()) return@LaunchedEffect
+            if (editing == null) newEvent(r.day)
+        }
+        vm.widgetRequestDone()
+    }
+
     if (searching) SearchView(
         vm,
         onClose = { searching = false },

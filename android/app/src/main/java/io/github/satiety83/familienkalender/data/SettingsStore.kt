@@ -91,6 +91,12 @@ class SettingsStore(context: Context) {
         get() = runCatching { ApiClient.json.decodeFromString<Map<String, Long>>(prefs.getString("notified", "{}")!!) }.getOrDefault(emptyMap())
         set(v) = prefs.edit { putString("notified", ApiClient.json.encodeToString(v)) }
 
+    /** Personen, deren Termine ein Widget zeigt; null = alle. */
+    fun widgetPersons(widgetId: Int): Set<String>? = prefs.getStringSet("widget_$widgetId", null)?.toSet()
+    fun setWidgetPersons(widgetId: Int, ids: Set<String>?) = prefs.edit {
+        if (ids == null) remove("widget_$widgetId") else putStringSet("widget_$widgetId", ids)
+    }
+
     var viewMode: String?
         get() = prefs.getString("viewMode", null)
         set(v) = prefs.edit { putString("viewMode", v) }

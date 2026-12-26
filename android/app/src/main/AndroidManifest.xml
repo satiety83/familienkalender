@@ -45,6 +45,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Widget für den Startbildschirm -->
+        <receiver
+            android:name=".widget.CalendarWidget"
+            android:exported="false"
+            android:label="Termine">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/calendar_widget" />
+        </receiver>
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+
         <receiver
             android:name=".data.UpdateReceiver"
             android:exported="false" />

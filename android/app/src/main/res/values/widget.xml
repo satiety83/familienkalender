@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Farben des Widgets; nachts gelten die aus values-night (außer die App ist fest auf hell oder dunkel gestellt). -->
+<resources>
+    <color name="widget_bg">#FFF7F8FC</color>
+    <color name="widget_text">#FF1B1B21</color>
+    <color name="widget_muted">#FF4A5060</color>
+    <color name="widget_accent">#FF3557A6</color>
+    <string name="widget_description">Die Termine von heute und den nächsten Tagen</string>
+</resources>

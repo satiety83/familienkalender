@@ -12,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import kotlinx.coroutines.delay
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 private val lightColors = lightColorScheme(
@@ -65,6 +66,20 @@ private val EVENING_FROM: LocalTime = LocalTime.of(19, 0)
 private val EVENING_TO: LocalTime = LocalTime.of(7, 0)
 
 private fun isEvening(t: LocalTime = LocalTime.now()) = t >= EVENING_FROM || t < EVENING_TO
+
+/** Hell oder dunkel fest vorgegeben; null = wie das Gerät. */
+internal fun DarkMode.fixedDark(): Boolean? = when (this) {
+    DarkMode.SYSTEM -> null
+    DarkMode.LIGHT -> false
+    DarkMode.DARK -> true
+    DarkMode.EVENING -> isEvening()
+}
+
+/** Wann „Abends dunkel“ das nächste Mal umschaltet. */
+internal fun DarkMode.nextDarkSwitch(now: LocalDateTime): LocalDateTime? =
+    if (this != DarkMode.EVENING) null
+    else listOf(EVENING_TO, EVENING_FROM).map { now.toLocalDate().atTime(it) }.firstOrNull { it > now }
+        ?: now.toLocalDate().plusDays(1).atTime(EVENING_TO)
 
 @Composable
 fun isDark(mode: DarkMode): Boolean {

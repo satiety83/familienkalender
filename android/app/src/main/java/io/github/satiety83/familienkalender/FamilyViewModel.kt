@@ -23,6 +23,7 @@ import io.github.satiety83.familienkalender.data.AppVersion
 import io.github.satiety83.familienkalender.data.Updater
 import io.github.satiety83.familienkalender.data.userMessage
 import io.github.satiety83.familienkalender.ui.DarkMode
+import io.github.satiety83.familienkalender.widget.Widgets
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -68,6 +69,8 @@ data class UiState(
     val devices: List<Device> = emptyList(),
     val loginMessage: String? = null,
     val notify: NotifySettings = NotifySettings(),
+    /** Auf dem Widget angetippt, noch nicht geöffnet. */
+    val widgetRequest: Widgets.Request? = null,
 ) {
 
     val visibleEvents: List<Event> get() = events.filter { e -> e.displayPersons.any { it !in hiddenPersons } }
@@ -166,7 +169,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             revision = rev
             loadedRange = from to to
             ui = ui.copy(persons = persons, birthdays = birthdays, events = mergeGroups(events, persons), loading = false, error = null)
-            if (rev != notifiedRevision && ui.notify.enabled) {
+            if (rev != notifiedRevision && (ui.notify.enabled || Widgets.exist(getApplication()))) {
                 notifiedRevision = rev
                 Notifications.update(getApplication(), load = true)
             }
@@ -202,6 +205,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         if (!hidden.add(id)) hidden.remove(id)
         store.hiddenPersons = hidden
         ui = ui.copy(hiddenPersons = hidden)
+    }
+
+    fun openFromWidget(r: Widgets.Request) {
+        setDate(r.day)
+        ui = ui.copy(widgetRequest = r)
+    }
+
+    fun widgetRequestDone() {
+        ui = ui.copy(widgetRequest = null)
     }
 
     fun clearError() {
@@ -517,6 +529,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun setDarkMode(v: DarkMode) {
         store.darkMode = v.name
         ui = ui.copy(darkMode = v)
+        Notifications.update(getApplication(), load = false)
     }
 
     fun setImmersive(v: Boolean) {

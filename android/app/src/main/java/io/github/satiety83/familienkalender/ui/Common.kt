@@ -113,6 +113,16 @@ private fun overlaps(a: Event, b: Event): Boolean {
     return aStart == bStart || (aStart < bEnd && bStart < aEnd)
 }
 
+private fun sameTime(events: List<Event>) =
+    events.distinctBy { Triple(it.startAt().toInstant(), it.endAt().toInstant(), it.allDay) }.size == 1
+
+/** Der ganze Zeitraum einer Karte, wenn die Personen unterschiedliche Zeiten haben. */
+fun wholeEvent(events: List<Event>): Event = if (sameTime(events)) events.first() else events.first().copy(
+    start = events.minOf { it.startAt().toInstant() }.toString(),
+    end = events.maxOf { it.endAt().toInstant() }.toString(),
+    allDay = events.any { it.allDay },
+)
+
 /** Zeitangabe für die Karte, abhängig vom angezeigten Tag. */
 fun timeLabel(e: Event, day: LocalDate?, zone: ZoneId = ZoneId.systemDefault()): String {
     val s = e.startAt(zone)
@@ -169,12 +179,8 @@ fun EventCard(
     val shared = people.size > 1
     val color = people.firstOrNull()?.color.toColor()
     val colors = people.map { it.color.toColor() }
-    val sameTime = events.distinctBy { Triple(it.startAt().toInstant(), it.endAt().toInstant(), it.allDay) }.size == 1
-    val whole = if (sameTime) event else event.copy(
-        start = events.minOf { it.startAt().toInstant() }.toString(),
-        end = events.maxOf { it.endAt().toInstant() }.toString(),
-        allDay = events.any { it.allDay },
-    )
+    val sameTime = sameTime(events)
+    val whole = wholeEvent(events)
     val background = if (shared) Brush.horizontalGradient(colors.map { it.copy(alpha = 0.28f) }) else SolidColor(color.copy(alpha = 0.16f))
     val stripe = if (shared) Brush.verticalGradient(colors) else SolidColor(color)
     Row(

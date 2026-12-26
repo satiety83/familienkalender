@@ -33,6 +33,7 @@ import io.github.satiety83.familienkalender.ui.MainScreen
 import io.github.satiety83.familienkalender.ui.SettingsScreen
 import io.github.satiety83.familienkalender.ui.SetupScreen
 import io.github.satiety83.familienkalender.ui.isDark
+import io.github.satiety83.familienkalender.widget.Widgets
 
 class MainActivity : ComponentActivity() {
     private val vm: FamilyViewModel by viewModels()
@@ -41,6 +42,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleLogin(intent)
+        handleWidget(intent)
+    }
+
+    /** Auf dem Widget wurde ein Termin oder „+“ angetippt. */
+    private fun handleWidget(intent: Intent) {
+        Widgets.requestFrom(intent)?.let(vm::openFromWidget)
     }
 
     /** Rückkehr aus dem Browser nach der Microsoft-Anmeldung. */
@@ -53,6 +60,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleLogin(intent)
+        // Nicht nochmal nach dem Drehen oder beim Öffnen aus der Übersicht der letzten Apps.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handleWidget(intent)
         enableEdgeToEdge()
         setContent {
             val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
@@ -96,6 +105,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(vm: FamilyViewModel, isTablet: Boolean) {
     var screen by rememberSaveable { mutableStateOf("main") }
+
+    LaunchedEffect(vm.ui.widgetRequest) {
+        if (vm.ui.widgetRequest != null) screen = "main"
+    }
 
     // Daten nur abfragen, solange die App im Vordergrund ist.
     val lifecycleOwner = LocalLifecycleOwner.current

@@ -28,6 +28,7 @@ import io.github.satiety83.familienkalender.ui.eventsOnDay
 import io.github.satiety83.familienkalender.ui.mergeSameTitle
 import io.github.satiety83.familienkalender.ui.timeFmt
 import io.github.satiety83.familienkalender.ui.timeLabel
+import io.github.satiety83.familienkalender.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,20 +62,27 @@ data class NotifySettings(
     val digestTime: LocalTime = LocalTime.of(7, 0),
 )
 
-/** Zuletzt geladene Termine, damit Erinnerungen auch ohne Internet kommen. */
+/** Zuletzt geladene Termine, damit Erinnerungen und Widget auch ohne Internet gehen. */
 @Serializable
-private data class Cache(val persons: List<Person>, val events: List<Event>, val birthdays: List<Birthday> = emptyList())
+internal data class FamilyCache(
+    val persons: List<Person>,
+    val events: List<Event>,
+    val birthdays: List<Birthday> = emptyList(),
+    /** Wann geladen (Millisekunden seit 1970), 0 = unbekannt. */
+    val loadedAt: Long = 0,
+)
 
 /**
  * Erinnerungen vor Terminen und Tagesüberblick. Gestellt wird immer nur ein Wecker, der auf den nächsten
  * Zeitpunkt; wenn er klingelt, wird gemeldet, was fällig ist, und der nächste gestellt.
+ * Versorgt auch das Widget ([Widgets]), das dieselben Termine zeigt.
  */
 object Notifications {
     private const val TAG = "Benachrichtigung"
     private const val CHANNEL_EVENTS = "termine"
     private const val CHANNEL_DIGEST = "tagesueberblick"
     private const val JOB_ID = 1
-    private const val DAYS = 9L
+    private const val DAYS = 15L
 
     /** Verpasste Meldungen (Handy aus) werden noch so lange nachgeholt. */
     private val GRACE_EVENT: Duration = Duration.ofHours(2)
@@ -109,36 +117,52 @@ object Notifications {
         post(context, "probe", CHANNEL_EVENTS, "Probe", "So sehen Erinnerungen vom Familienkalender aus.", null)
     }
 
+    private fun cacheFile(context: Context) = File(context.filesDir, "termine.json")
+
+    internal fun readCache(context: Context): FamilyCache? =
+        runCatching { ApiClient.json.decodeFromString<FamilyCache>(cacheFile(context).readText()) }.getOrNull()
+
     // ---------- Ablauf ----------
 
     private suspend fun run(app: Context, load: Boolean) {
         val store = SettingsStore(app)
         val s = store.notify
-        val cacheFile = File(app.filesDir, "termine.json")
-        if (!s.enabled || !store.configured) {
+        val widgets = Widgets.exist(app)
+        if (!store.configured || (!s.enabled && !widgets)) {
             cancelAlarm(app)
             app.getSystemService(JobScheduler::class.java).cancel(JOB_ID)
-            cacheFile.delete()
+            cacheFile(app).delete()
+            Widgets.render(app, store, null)
             return
         }
-        createChannels(app)
-        scheduleJob(app)
+        scheduleJob(app, if (widgets) 15 else 30)
 
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
-        var cache = runCatching { ApiClient.json.decodeFromString<Cache>(cacheFile.readText()) }.getOrNull()
+        var cache = readCache(app)
+        // Schon Bekanntes sofort zeigen, das Laden kann dauern.
+        if (load && cache != null) Widgets.render(app, store, cache)
         if (load || cache == null) {
             try {
                 val api = ApiClient(store.serverUrl, store.token)
                 val today = LocalDate.now(zone).atStartOfDay(zone)
-                cache = Cache(api.persons(), api.events(today.toInstant(), today.plusDays(DAYS).toInstant()), api.birthdays())
-                cacheFile.writeText(ApiClient.json.encodeToString(cache))
+                cache = FamilyCache(
+                    api.persons(), api.events(today.toInstant(), today.plusDays(DAYS).toInstant()), api.birthdays(), System.currentTimeMillis(),
+                )
+                cacheFile(app).writeText(ApiClient.json.encodeToString(cache))
             } catch (e: Exception) {
                 // Ohne Verbindung weiter mit dem letzten Stand.
                 Log.i(TAG, "Termine nicht geladen: ${e.message}")
             }
         }
-        val data = cache ?: Cache(emptyList(), emptyList())
+        Widgets.render(app, store, cache)
+        if (!s.enabled) {
+            cancelAlarm(app)
+            return
+        }
+
+        createChannels(app)
+        val data = cache ?: FamilyCache(emptyList(), emptyList())
         val names = data.persons.associate { (it.id ?: "") to it.name }
         val wanted = { c: DayCard -> isWanted(c, s, store.mePersonId) }
 
@@ -272,13 +296,13 @@ object Notifications {
     private fun cancelAlarm(context: Context) =
         context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context))
 
-    /** Holt etwa jede halbe Stunde neue Termine, auch wenn die App zu ist. */
-    private fun scheduleJob(context: Context) {
+    /** Holt regelmäßig neue Termine, auch wenn die App zu ist (für das Widget so oft, wie Android es erlaubt). */
+    private fun scheduleJob(context: Context, minutes: Long) {
         val js = context.getSystemService(JobScheduler::class.java)
-        if (js.getPendingJob(JOB_ID) != null) return
+        if (js.getPendingJob(JOB_ID)?.intervalMillis == minutes * 60_000L) return
         js.schedule(
             JobInfo.Builder(JOB_ID, ComponentName(context, NotificationJob::class.java))
-                .setPeriodic(30 * 60_000L)
+                .setPeriodic(minutes * 60_000L)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPersisted(true)
                 .build()
