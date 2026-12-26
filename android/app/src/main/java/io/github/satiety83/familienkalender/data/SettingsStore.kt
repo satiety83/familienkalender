@@ -91,6 +91,11 @@ class SettingsStore(context: Context) {
         get() = runCatching { ApiClient.json.decodeFromString<Map<String, Long>>(prefs.getString("notified", "{}")!!) }.getOrDefault(emptyMap())
         set(v) = prefs.edit { putString("notified", ApiClient.json.encodeToString(v)) }
 
+    /** Nummern der Kalender dieses Handys, die mit angezeigt werden. */
+    var deviceCalendars: Set<String>
+        get() = prefs.getStringSet("deviceCalendars", null)?.toSet() ?: emptySet()
+        set(v) = prefs.edit { putStringSet("deviceCalendars", v) }
+
     /** Personen, deren Termine ein Widget zeigt; null = alle. */
     fun widgetPersons(widgetId: Int): Set<String>? = prefs.getStringSet("widget_$widgetId", null)?.toSet()
     fun setWidgetPersons(widgetId: Int, ids: Set<String>?) = prefs.edit {
@@ -101,9 +106,14 @@ class SettingsStore(context: Context) {
     fun widgetSystemColors(widgetId: Int): Boolean = prefs.getBoolean("widgetColors_$widgetId", true)
     fun setWidgetSystemColors(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetColors_$widgetId", on) }
 
+    /** Zeigt das Widget auch die ausgewählten Kalender vom Handy? */
+    fun widgetDeviceCalendars(widgetId: Int): Boolean = prefs.getBoolean("widgetDevice_$widgetId", false)
+    fun setWidgetDeviceCalendars(widgetId: Int, on: Boolean) = prefs.edit { putBoolean("widgetDevice_$widgetId", on) }
+
     fun forgetWidget(widgetId: Int) = prefs.edit {
         remove("widget_$widgetId")
         remove("widgetColors_$widgetId")
+        remove("widgetDevice_$widgetId")
     }
 
     var viewMode: String?

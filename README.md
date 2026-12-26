@@ -52,6 +52,7 @@ Der Server läuft dann auf `http://localhost:8095`. Im Android-Emulator erreichs
 - Termine für mehrere Personen oder „Alle“: jede Person bekommt eine eigene Kopie in ihrem Outlook-Kalender; Ändern und Löschen in der App wirkt auf alle Kopien
 - Tablet: Wochenansicht, Tagesansicht mit einer Spalte pro Person, Liste, große Uhr, Wandmodus
 - Handy: Liste und Tagesansicht
+- Andere Kalender des Geräts (z. B. Dienstkalender) mit anzeigen: nur lesen, nur auf diesem Gerät, nichts davon geht an den Server
 - Updates ohne Play Store: GitHub baut die signierte APK, der Server bietet sie unter `/app/` an,
   die App aktualisiert sich selbst (siehe [App installieren](docs/03-app-installieren.md))
 

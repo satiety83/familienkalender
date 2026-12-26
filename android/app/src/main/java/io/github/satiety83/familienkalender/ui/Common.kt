@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
+import io.github.satiety83.familienkalender.data.onDevice
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -89,14 +90,15 @@ data class DayCard(val events: List<Event>, val personIds: List<String>) {
 
 /**
  * Fasst gleichnamige Termine verschiedener Personen zu einer Karte zusammen, wenn sie sich zeitlich
- * überschneiden. Nur für die Anzeige: Die Termine selbst bleiben getrennt.
+ * überschneiden. Nur für die Anzeige: Die Termine selbst bleiben getrennt. Termine aus Handy-Kalendern
+ * bleiben immer für sich, weil sie sich nicht bearbeiten lassen.
  */
 fun mergeSameTitle(events: List<Event>, persons: List<Person>): List<DayCard> {
     val clusters = mutableListOf<MutableList<Event>>()
     for (e in events) {
         val title = e.title.trim().lowercase(GERMAN)
-        val match = if (title.isEmpty() || title == NO_TITLE) null else clusters.firstOrNull { c ->
-            c.first().title.trim().lowercase(GERMAN) == title &&
+        val match = if (title.isEmpty() || title == NO_TITLE || e.onDevice) null else clusters.firstOrNull { c ->
+            !c.first().onDevice && c.first().title.trim().lowercase(GERMAN) == title &&
                 c.all { overlaps(it, e) && it.displayPersons.none { p -> p in e.displayPersons } }
         }
         if (match != null) match += e else clusters += mutableListOf(e)
@@ -194,6 +196,7 @@ fun EventCard(
     ) {
         Column(Modifier.padding(start = 13.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (event.onDevice) Text("📱 ", style = MaterialTheme.typography.labelMedium)
                 Text(
                     timeLabel(whole, day),
                     style = if (large) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,

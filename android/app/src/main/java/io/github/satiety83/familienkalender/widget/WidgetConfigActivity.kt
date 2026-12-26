@@ -93,6 +93,8 @@ class WidgetConfigActivity : ComponentActivity() {
         var error by remember { mutableStateOf<String?>(null) }
         var chosen by rememberSaveable { mutableStateOf(store.widgetPersons(id)?.toList()) }
         var systemColors by rememberSaveable { mutableStateOf(store.widgetSystemColors(id)) }
+        var device by rememberSaveable { mutableStateOf(store.widgetDeviceCalendars(id)) }
+        val hasDevice = remember { store.deviceCalendars.isNotEmpty() }
         LaunchedEffect(Unit) {
             try {
                 persons = ApiClient(store.serverUrl, store.token).persons()
@@ -122,22 +124,13 @@ class WidgetConfigActivity : ComponentActivity() {
                 Text(p.name, style = MaterialTheme.typography.titleMedium)
             }
         }
+        if (hasDevice) {
+            Option("Kalender vom Handy zeigen", "Die Kalender, die du in den Einstellungen der App angehakt hast.", device) { device = it }
+        }
         if (Widgets.canUseSystemColors) {
-            Row(
-                Modifier.fillMaxWidth().clickable { systemColors = !systemColors }.padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Farben vom Handy übernehmen", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Passend zum Hintergrundbild. Termine behalten die Farben der Personen.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = systemColors, onCheckedChange = { systemColors = it })
-            }
+            Option(
+                "Farben vom Handy übernehmen", "Passend zum Hintergrundbild. Termine behalten die Farben der Personen.", systemColors,
+            ) { systemColors = it }
         }
         Text(
             "Geburtstage zeigt das Widget immer. Größer oder kleiner ziehen geht nach langem Drücken auf das Widget.",
@@ -145,15 +138,31 @@ class WidgetConfigActivity : ComponentActivity() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(
-            enabled = selected.isNotEmpty() || persons.isEmpty(),
+            enabled = selected.isNotEmpty() || persons.isEmpty() || (hasDevice && device),
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 // Alle ausgewählt: später angelegte Personen sind dann automatisch dabei.
                 if (persons.isNotEmpty()) store.setWidgetPersons(id, selected.toSet().takeIf { it.size < all.size })
                 store.setWidgetSystemColors(id, systemColors)
+                store.setWidgetDeviceCalendars(id, device)
                 Notifications.update(this, load = true)
                 onDone()
             },
         ) { Text("Fertig") }
+    }
+
+    @Composable
+    private fun Option(title: String, info: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = onChange)
+        }
     }
 }

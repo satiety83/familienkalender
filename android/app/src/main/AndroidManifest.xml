@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Andere Kalender des Handys mit anzeigen (nur lesen, nur auf Wunsch). -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
     <!-- Damit die App prüfen kann, ob Choosy installiert ist (Android 11+). -->
     <queries>
         <package android:name="de.choosy.app" />
@@ -76,6 +79,11 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".data.DeviceCalendarJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".data.NotificationJob"

@@ -47,6 +47,7 @@ import io.github.satiety83.familienkalender.ViewMode
 import io.github.satiety83.familienkalender.data.Birthday
 import io.github.satiety83.familienkalender.data.Event
 import io.github.satiety83.familienkalender.data.Person
+import io.github.satiety83.familienkalender.data.onDevice
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -60,12 +61,16 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
     var askSeries by remember { mutableStateOf<Event?>(null) }
     var choosing by remember { mutableStateOf<List<Event>?>(null) }
 
+    /** Termin aus einem Handy-Kalender: nur ansehen. */
+    var viewing by remember { mutableStateOf<Event?>(null) }
+
     var searching by remember { mutableStateOf(false) }
     var birthday by remember { mutableStateOf<Birthday?>(null) }
     val openBirthday = { b: Birthday -> vm.clearError(); birthday = b }
 
     fun edit(e: Event) {
-        if (e.recurring) { vm.clearError(); askSeries = e } else editing = e
+        if (e.onDevice) viewing = e
+        else if (e.recurring) { vm.clearError(); askSeries = e } else editing = e
     }
 
     /** Steht eine Karte für mehrere einzelne Termine, erst fragen, wessen Termin gemeint ist. */
@@ -100,7 +105,7 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
         if (isTablet) TabletHeader(s, mode, vm, onAdd = { newEvent(s.selectedDate) }, onSearch = onSearch, onSettings = onSettings)
         else PhoneHeader(s, mode, vm, onSearch = onSearch, onSettings = onSettings)
 
-        if (s.persons.size > 1) PersonFilter(s, vm)
+        if (s.persons.size + s.calendars.size > 1) PersonFilter(s, vm)
         if (s.loading && s.events.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         s.error?.let { ErrorBanner(it, onRetry = vm::refresh, onClose = vm::clearError) }
         UpdateBanner(s, vm)
@@ -142,6 +147,8 @@ fun MainScreen(vm: FamilyViewModel, isTablet: Boolean, onSettings: () -> Unit) {
     }
 
     birthday?.let { BirthdayDialog(it, vm) { birthday = null } }
+
+    viewing?.let { DeviceEventDialog(it, s.personById[it.personId]) { viewing = null } }
 
     choosing?.let { events ->
         ChooseEventDialog(
@@ -335,11 +342,11 @@ private fun PersonFilter(s: UiState, vm: FamilyViewModel) {
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(s.persons, key = { it.id ?: it.name }) { p ->
+        items(s.persons + s.calendars, key = { it.id ?: it.name }) { p ->
             FilterChip(
                 selected = p.id !in s.hiddenPersons,
                 onClick = { p.id?.let(vm::togglePerson) },
-                label = { Text(p.name) },
+                label = { Text(if (p in s.calendars) "📱 " + p.name else p.name) },
                 leadingIcon = { PersonDot(p.color.toColor()) },
             )
         }

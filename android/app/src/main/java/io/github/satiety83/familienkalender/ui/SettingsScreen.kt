@@ -254,6 +254,7 @@ fun SettingsScreen(vm: FamilyViewModel, isTablet: Boolean, onBack: () -> Unit) {
         }
 
         BirthdaySection(vm)
+        DeviceCalendarSection(vm)
 
         Section("Microsoft 365") {
             val graph = s.status?.graphConfigured

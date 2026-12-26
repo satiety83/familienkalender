@@ -147,7 +147,8 @@ fun DayView(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (p in s.visiblePersons) {
+            for (p in s.visiblePersons + s.visibleCalendars) {
+                val onDevice = p in s.calendars
                 // Jede Person behält ihren eigenen Termin; die Karte zeigt, wer ihn noch hat.
                 val mine = cards.flatMap { card -> card.events.filter { p.id in it.displayPersons }.map { it to card.personIds } }
                 Column(
@@ -156,13 +157,13 @@ fun DayView(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(14.dp))
                         .background(p.color.toColor().copy(alpha = 0.07f))
-                        .clickable { onEmptyClick(day, p.id) }
+                        .clickable { onEmptyClick(day, p.id.takeIf { !onDevice }) }
                         .padding(8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PersonAvatar(p, 40.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text(p.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (onDevice) "📱 " + p.name else p.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(10.dp))
                     if (mine.isEmpty()) {

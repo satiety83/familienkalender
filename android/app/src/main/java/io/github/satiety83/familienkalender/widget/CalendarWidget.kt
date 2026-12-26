@@ -21,10 +21,12 @@ import androidx.core.graphics.createBitmap
 import androidx.core.widget.RemoteViewsCompat
 import io.github.satiety83.familienkalender.MainActivity
 import io.github.satiety83.familienkalender.R
+import io.github.satiety83.familienkalender.data.DeviceCalendars
 import io.github.satiety83.familienkalender.data.FamilyCache
 import io.github.satiety83.familienkalender.data.NotificationReceiver
 import io.github.satiety83.familienkalender.data.Notifications
 import io.github.satiety83.familienkalender.data.SettingsStore
+import io.github.satiety83.familienkalender.data.onDevice
 import io.github.satiety83.familienkalender.mergeGroups
 import io.github.satiety83.familienkalender.ui.DarkMode
 import io.github.satiety83.familienkalender.ui.DayCard
@@ -111,10 +113,11 @@ object Widgets {
     }
 
     /** Zeichnet alle Widgets neu und stellt den Wecker für die nächste Änderung (Termin vorbei, neuer Tag, abends dunkel). */
-    internal fun render(context: Context, store: SettingsStore, cache: FamilyCache?) {
+    internal fun render(context: Context, store: SettingsStore, family: FamilyCache?) {
         val ids = ids(context)
         if (ids.isEmpty()) {
             context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context))
+            DeviceCalendars.watch(context, on = false)
             return
         }
         val zone = ZoneId.systemDefault()
@@ -122,8 +125,14 @@ object Widgets {
         val today = LocalDate.now(zone)
         val mode = store.darkMode?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() } ?: DarkMode.SYSTEM
 
+        // Kalender vom Handy kommen erst hier dazu, sie stehen nicht im Zwischenspeicher.
+        val calendars = if (ids.any { store.widgetDeviceCalendars(it) }) DeviceCalendars.chosen(context, store) else emptyList()
+        DeviceCalendars.watch(context, on = calendars.isNotEmpty())
+        val cache = family?.copy(persons = family.persons + calendars.map { it.asPerson() })
+
         val days = if (cache == null) emptyList() else {
-            val events = mergeGroups(cache.events, cache.persons)
+            val events = mergeGroups(cache.events, cache.persons) +
+                DeviceCalendars.events(context, calendars, today.atStartOfDay(zone).toInstant(), today.plusDays(DAYS).atStartOfDay(zone).toInstant())
             (0 until DAYS).map { today.plusDays(it) }.map { day ->
                 day to mergeSameTitle(eventsOnDay(events, day, zone), cache.persons).filter { c ->
                     // Was heute schon vorbei ist, macht Platz für das Nächste.
@@ -163,7 +172,7 @@ object Widgets {
         v.setOnClickPendingIntent(R.id.widget_add, openIntent(context, OPEN_NEW, null))
         v.setPendingIntentTemplate(R.id.widget_list, template(context))
 
-        val rows = if (cache == null) emptyList() else rows(context, cache, days, store.widgetPersons(id), today, look)
+        val rows = if (cache == null) emptyList() else rows(context, cache, days, store.widgetPersons(id), store.widgetDeviceCalendars(id), today, look)
         val message = when {
             !store.configured -> "Bitte zuerst die App öffnen und einrichten."
             cache == null -> "Noch keine Termine geladen. Zum Öffnen antippen."
@@ -180,12 +189,12 @@ object Widgets {
     }
 
     private fun rows(
-        context: Context, cache: FamilyCache, days: List<Pair<LocalDate, List<DayCard>>>, only: Set<String>?, today: LocalDate, look: Look,
+        context: Context, cache: FamilyCache, days: List<Pair<LocalDate, List<DayCard>>>, only: Set<String>?, device: Boolean, today: LocalDate, look: Look,
     ): List<RemoteViews> {
         val persons = cache.persons.associateBy { it.id ?: "" }
         val out = mutableListOf<RemoteViews>()
         for ((day, all) in days) {
-            val cards = if (only == null) all else all.filter { c -> c.personIds.any { it in only } }
+            val cards = all.filter { c -> if (c.events.first().onDevice) device else only == null || c.personIds.any { it in only } }
             val birthdays = cache.birthdays.filter { it.isOn(day) }
             if (cards.isEmpty() && birthdays.isEmpty()) continue
             if (out.size >= MAX_ROWS) break
@@ -203,7 +212,7 @@ object Widgets {
             cards.forEach { c ->
                 val people = c.personIds.mapNotNull { persons[it] }
                 val place = c.events.firstNotNullOfOrNull { e -> e.location?.trim()?.ifEmpty { null } }
-                val info = listOfNotNull(timeLabel(wholeEvent(c.events), day), people.joinToString(", ") { it.name }.ifEmpty { null }, place)
+                val info = listOfNotNull(timeLabel(wholeEvent(c.events), day), people.joinToString(", ") { if (c.events.first().onDevice) "📱 " + it.name else it.name }.ifEmpty { null }, place)
                 out += card(
                     context, c.events.first().title.trim(), info.joinToString(" · "),
                     people.map { it.color.toColor().toArgb() }.ifEmpty { listOf(BLUE) }, day, look,

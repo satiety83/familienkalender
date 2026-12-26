@@ -10,6 +10,8 @@ import io.github.satiety83.familienkalender.data.ApiClient
 import io.github.satiety83.familienkalender.data.ApiException
 import io.github.satiety83.familienkalender.data.Birthday
 import io.github.satiety83.familienkalender.data.Device
+import io.github.satiety83.familienkalender.data.DeviceCalendar
+import io.github.satiety83.familienkalender.data.DeviceCalendars
 import io.github.satiety83.familienkalender.data.MicrosoftLogin
 import io.github.satiety83.familienkalender.data.Notifications
 import io.github.satiety83.familienkalender.data.NotifySettings
@@ -24,11 +26,13 @@ import io.github.satiety83.familienkalender.data.Updater
 import io.github.satiety83.familienkalender.data.userMessage
 import io.github.satiety83.familienkalender.ui.DarkMode
 import io.github.satiety83.familienkalender.widget.Widgets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -71,11 +75,18 @@ data class UiState(
     val notify: NotifySettings = NotifySettings(),
     /** Auf dem Widget angetippt, noch nicht geöffnet. */
     val widgetRequest: Widgets.Request? = null,
+    /** Angehakte Kalender dieses Handys. */
+    val deviceCalendarIds: Set<String> = emptySet(),
+    /** Dieselben Kalender mit Name und Farbe, wie Personen angezeigt. */
+    val calendars: List<Person> = emptyList(),
+    /** Ihre Termine: nur zum Ansehen, nur auf diesem Gerät. */
+    val deviceEvents: List<Event> = emptyList(),
 ) {
 
-    val visibleEvents: List<Event> get() = events.filter { e -> e.displayPersons.any { it !in hiddenPersons } }
+    val visibleEvents: List<Event> get() = (events + deviceEvents).filter { e -> e.displayPersons.any { it !in hiddenPersons } }
     val visiblePersons: List<Person> get() = persons.filter { it.id !in hiddenPersons }
-    val personById: Map<String, Person> get() = persons.associateBy { it.id ?: "" }
+    val visibleCalendars: List<Person> get() = calendars.filter { it.id !in hiddenPersons }
+    val personById: Map<String, Person> get() = (persons + calendars).associateBy { it.id ?: "" }
 }
 
 class FamilyViewModel(app: Application) : AndroidViewModel(app) {
@@ -94,6 +105,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             mePersonId = store.mePersonId,
             hasFamilyCode = store.familyCode.isNotEmpty(),
             notify = store.notify,
+            deviceCalendarIds = store.deviceCalendars,
         )
     )
         private set
@@ -124,11 +136,13 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Läuft, solange die App sichtbar ist: prüft alle 15 s, ob sich etwas geändert hat. */
     suspend fun pollLoop() {
+        refreshDeviceCalendars()
         load()
         while (true) {
             if (System.currentTimeMillis() - lastUpdateCheck > UPDATE_CHECK_MS) checkForUpdate()
             delay(15_000)
             rollOverDay()
+            refreshDeviceCalendars()
             val a = api ?: continue
             try {
                 if (a.revision() != revision) load()
@@ -179,10 +193,42 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Kalender vom Handy ----------
+
+    private var deviceJob: Job? = null
+
+    /** Liest die Termine der angehakten Handy-Kalender neu. Geht ohne Internet und bleibt auf dem Gerät. */
+    fun refreshDeviceCalendars() {
+        deviceJob?.cancel()
+        if (store.deviceCalendars.isEmpty()) {
+            ui = ui.copy(calendars = emptyList(), deviceEvents = emptyList())
+            return
+        }
+        val (from, to) = rangeFor(ui.selectedDate)
+        deviceJob = viewModelScope.launch {
+            val (calendars, events) = withContext(Dispatchers.IO) {
+                val c = DeviceCalendars.chosen(getApplication(), store)
+                c to DeviceCalendars.events(getApplication(), c, from.atStartOfDay(zone).toInstant(), to.atStartOfDay(zone).toInstant())
+            }
+            ui = ui.copy(calendars = calendars.map { it.asPerson() }, deviceEvents = events)
+        }
+    }
+
+    fun setDeviceCalendar(c: DeviceCalendar, on: Boolean) {
+        val id = c.id.toString()
+        store.deviceCalendars = if (on) store.deviceCalendars + id else store.deviceCalendars - id
+        ui = ui.copy(deviceCalendarIds = store.deviceCalendars)
+        // Neu angehakt heißt: anzeigen, auch wenn er früher ausgeblendet war.
+        c.asPerson().id?.let { if (on && it in ui.hiddenPersons) togglePerson(it) }
+        refreshDeviceCalendars()
+        Notifications.update(getApplication(), load = false)
+    }
+
     // ---------- Navigation ----------
 
     fun setDate(date: LocalDate) {
         ui = ui.copy(selectedDate = date, dateJumps = ui.dateJumps + 1)
+        refreshDeviceCalendars()
         val r = loadedRange
         val (needFrom, needTo) = date.with(DayOfWeek.MONDAY) to date.with(DayOfWeek.MONDAY).plusDays(35)
         if (r == null || needFrom.isBefore(r.first) || needTo.isAfter(r.second)) refresh()
@@ -249,8 +295,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteEvent(e: Event, onDone: () -> Unit) =
         action({ e.id?.let { id -> if (e.wholeSeries) it.deleteSeries(id) else it.deleteEvent(id) } }, onDone)
 
-    /** Sucht auf dem Server, damit auch Termine außerhalb der geladenen Wochen gefunden werden. */
-    suspend fun search(q: String): List<SearchHit> = api?.searchEvents(q).orEmpty()
+    /** Sucht auf dem Server, damit auch Termine außerhalb der geladenen Wochen gefunden werden, und in den Handy-Kalendern. */
+    suspend fun search(q: String): List<SearchHit> {
+        val own = withContext(Dispatchers.IO) { DeviceCalendars.search(getApplication(), DeviceCalendars.chosen(getApplication(), store), q) }
+        val family = api?.searchEvents(q).orEmpty()
+        return if (own.isEmpty()) family else (family + own).sortedBy { it.event.startAt().toInstant() }
+    }
 
     fun saveBirthday(b: Birthday, onDone: () -> Unit) =
         action({ if (b.id == null) it.createBirthday(b) else it.updateBirthday(b) }, onDone)
