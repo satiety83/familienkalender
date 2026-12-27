@@ -119,7 +119,9 @@ class Repo(private val db: Db) {
                    FROM hit
                )
                SELECT *, (SELECT string_agg(DISTINCT g.person_id::text, ',') FROM events g
-                          WHERE g.group_id = ranked.group_id AND NOT g.deleted) AS members
+                          WHERE g.group_id = ranked.group_id AND NOT g.deleted) AS members,
+                         (SELECT string_agg(DISTINCT g.person_id::text, ',') FROM events g
+                          WHERE g.group_id = ranked.group_id AND NOT g.deleted AND g.info_from IS NOT NULL) AS informed
                FROM ranked WHERE nr = 1
                ORDER BY coming DESC, CASE WHEN coming THEN start_at END, start_at DESC, title LIMIT 200""",
             now, *words.toTypedArray(),
@@ -127,7 +129,7 @@ class Repo(private val db: Db) {
             // Alle Personen der Gruppe mitgeben: Eine in Outlook umbenannte Kopie wäre sonst kein Treffer
             // und ginge beim Bearbeiten verloren.
             val members = it.getString("members")?.split(",").orEmpty()
-            SearchHitDto(it.toEvent().toDto().copy(personIds = members), (it.getInt("coming_count") - 1).coerceAtLeast(0))
+            SearchHitDto(it.toEvent().toDto().copy(personIds = members, infoIds = it.getString("informed")?.split(",")), (it.getInt("coming_count") - 1).coerceAtLeast(0))
         }
     }
 
@@ -136,12 +138,12 @@ class Repo(private val db: Db) {
     private fun Connection.event(id: UUID): EventRow? =
         query("SELECT * FROM events WHERE id = ? AND NOT deleted", id) { it.toEvent() }.firstOrNull()
 
-    private fun Connection.insertEvent(personId: UUID, e: EventInput, state: String, group: UUID? = null): EventRow {
+    private fun Connection.insertEvent(personId: UUID, e: EventInput, state: String, group: UUID?, infoFrom: String?): EventRow {
         val id = UUID.randomUUID()
         exec(
-            """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, sync_state, group_id, rev)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            id, personId, e.title, e.location, e.notes, e.start, e.end, e.allDay, state, group, nextRev(),
+            """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, sync_state, group_id, info_from, rev)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            id, personId, e.title, e.location, e.notes, e.start, e.end, e.allDay, state, group, infoFrom, nextRev(),
         )
         return event(id)!!
     }
@@ -149,28 +151,38 @@ class Repo(private val db: Db) {
     private fun stateFor(p: PersonRow) = if (p.email != null) PENDING_CREATE else LOCAL
 
     /** Legt den Termin an; bei mehreren Personen je Person eine Kopie mit gemeinsamer group_id. */
-    suspend fun createEvent(persons: List<PersonRow>, e: EventInput): EventRow = db.tx { c ->
+    suspend fun createEvent(persons: List<PersonRow>, info: Set<UUID>, e: EventInput): EventRow = db.tx { c ->
         val group = if (persons.size > 1) UUID.randomUUID() else null
-        persons.map { p -> c.insertEvent(p.id, e, stateFor(p), group) }.first()
+        val labels = infoLabels(persons, info)
+        persons.map { p -> c.insertEvent(p.id, e, stateFor(p), group, labels[p.id]) }.first()
+    }
+
+    /** Wer den Termin bisher nur zur Info hat. */
+    suspend fun infoPersons(id: UUID): Set<UUID> = db.tx { c ->
+        c.query(
+            """SELECT g.person_id FROM events e JOIN events g ON g.group_id = e.group_id
+               WHERE e.id = ? AND NOT g.deleted AND g.info_from IS NOT NULL""", id,
+        ) { it.getObject(1, UUID::class.java) }.toSet()
     }
 
     /**
      * Ändert den Termin und alle Kopien seiner Gruppe. Kopien von Personen, die nicht mehr dabei sind,
-     * werden gelöscht; neu hinzugekommene Personen bekommen eine Kopie.
+     * werden gelöscht; neu hinzugekommene Personen bekommen eine Kopie. [info] = null: wer nur informiert wird, bleibt gleich.
      */
-    suspend fun updateEvent(id: UUID, persons: List<PersonRow>, e: EventInput): EventRow = db.tx { c ->
+    suspend fun updateEvent(id: UUID, persons: List<PersonRow>, info: Set<UUID>?, e: EventInput): EventRow = db.tx { c ->
         val old = c.query("SELECT * FROM events WHERE id = ? AND NOT deleted FOR UPDATE", id) { it.toEvent() }.firstOrNull()
             ?: throw NotFound("Termin nicht gefunden")
         val rows = old.groupId?.let { g ->
             c.query("SELECT * FROM events WHERE group_id = ? AND NOT deleted FOR UPDATE", g) { it.toEvent() }
         } ?: listOf(old)
         val target = persons.map { it.id }.toSet()
+        val labels = infoLabels(persons, info ?: rows.filter { it.infoFrom != null }.map { it.personId }.toSet())
         val group = old.groupId ?: if (persons.size > 1) UUID.randomUUID() else null
 
         var result: EventRow? = null
         for (r in rows) {
             if (r.personId in target) {
-                val updated = c.updateRow(r, e, group)
+                val updated = c.updateRow(r, e, group, labels[r.personId])
                 if (r.id == id || result == null) result = updated
             } else {
                 c.markDeleted(r)
@@ -179,14 +191,14 @@ class Repo(private val db: Db) {
         val existing = rows.map { it.personId }.toSet()
         for (p in persons) {
             if (p.id !in existing) {
-                val created = c.insertEvent(p.id, e, stateFor(p), group)
+                val created = c.insertEvent(p.id, e, stateFor(p), group, labels[p.id])
                 if (result == null) result = created
             }
         }
         result!!
     }
 
-    private fun Connection.updateRow(old: EventRow, e: EventInput, group: UUID?): EventRow {
+    private fun Connection.updateRow(old: EventRow, e: EventInput, group: UUID?, infoFrom: String?): EventRow {
         val newState = when (old.syncState) {
             SYNCED, PENDING_UPDATE -> PENDING_UPDATE
             else -> old.syncState
@@ -194,8 +206,8 @@ class Repo(private val db: Db) {
         val bodyDirty = old.bodyDirty || (old.notes ?: "") != (e.notes ?: "")
         exec(
             """UPDATE events SET title = ?, location = ?, notes = ?, start_at = ?, end_at = ?, all_day = ?,
-               sync_state = ?, body_dirty = ?, group_id = ?, rev = ? WHERE id = ?""",
-            e.title, e.location, e.notes, e.start, e.end, e.allDay, newState, bodyDirty, group, nextRev(), old.id,
+               sync_state = ?, body_dirty = ?, group_id = ?, info_from = ?, rev = ? WHERE id = ?""",
+            e.title, e.location, e.notes, e.start, e.end, e.allDay, newState, bodyDirty, group, infoFrom, nextRev(), old.id,
         )
         return event(old.id)!!
     }
@@ -251,24 +263,27 @@ class Repo(private val db: Db) {
     }
 
     /** [regroup]: Verbindung zu den Kopien anderer Personen auch bei schon bekannten Terminen neu setzen. */
-    suspend fun upsertFromGraph(personId: UUID, g: GraphEvent, regroup: Boolean = false) = db.tx { c ->
-        val existing = c.query("SELECT * FROM events WHERE person_id = ? AND graph_id = ?", personId, g.id) { it.toEvent() }
+    suspend fun upsertFromGraph(personId: UUID, fromGraph: GraphEvent, regroup: Boolean = false) = db.tx { c ->
+        val existing = c.query("SELECT * FROM events WHERE person_id = ? AND graph_id = ?", personId, fromGraph.id) { it.toEvent() }
             .firstOrNull()
-        val group = if ((existing == null || regroup) && g.masterId != null && g.seriesDay != null) {
-            c.query("SELECT group_id FROM series WHERE person_id = ? AND graph_id = ?", personId, g.masterId) { it.getObject(1, UUID::class.java) }
-                .firstOrNull()?.let { occurrenceGroup(it, g.seriesDay) }
+        val series = if ((existing == null || regroup) && fromGraph.masterId != null && fromGraph.seriesDay != null) {
+            c.query("SELECT group_id, info_from FROM series WHERE person_id = ? AND graph_id = ?", personId, fromGraph.masterId) {
+                it.getObject(1, UUID::class.java) to it.getString(2)
+            }.firstOrNull()
         } else null
-        if (existing != null && group != null && group != existing.groupId) {
-            c.exec("UPDATE events SET group_id = ?, rev = ? WHERE id = ?", group, c.nextRev(), existing.id)
+        val group = series?.let { occurrenceGroup(it.first, fromGraph.seriesDay!!) }
+        val infoFrom = if (series != null) series.second else existing?.infoFrom
+        val g = fromGraph.copy(title = appTitle(fromGraph.title, infoFrom))
+        if (existing != null && series != null && (group != existing.groupId || infoFrom != existing.infoFrom)) {
+            c.exec("UPDATE events SET group_id = ?, info_from = ?, rev = ? WHERE id = ?", group, infoFrom, c.nextRev(), existing.id)
         }
         when {
             existing == null -> c.exec(
-
                 """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, graph_id,
-                   change_key, is_recurring, sync_state, master_id, group_id, rev)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                   change_key, is_recurring, sync_state, master_id, group_id, info_from, rev)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
                 UUID.randomUUID(), personId, g.title, g.location, g.notes, g.start, g.end, g.allDay, g.id,
-                g.changeKey, g.recurring, SYNCED, g.masterId, group, c.nextRev(),
+                g.changeKey, g.recurring, SYNCED, g.masterId, group, infoFrom, c.nextRev(),
             )
             // Lokale Änderungen haben Vorrang, bis sie hochgeladen sind.
             existing.syncState != SYNCED -> Unit

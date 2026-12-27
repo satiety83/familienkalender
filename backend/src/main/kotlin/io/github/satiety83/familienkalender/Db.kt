@@ -94,6 +94,10 @@ private val SCHEMA = """
     CREATE INDEX IF NOT EXISTS events_series_idx ON events(series_id) WHERE series_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS events_master_idx ON events(person_id, master_id) WHERE master_id IS NOT NULL;
 
+    -- Kopie nur zur Info: Name(n) derer, die dabei sind. Steht in Outlook vor dem Titel.
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS info_from TEXT;
+    ALTER TABLE series ADD COLUMN IF NOT EXISTS info_from TEXT;
+
     CREATE TABLE IF NOT EXISTS birthdays (
         id    UUID PRIMARY KEY,
         name  TEXT NOT NULL,
@@ -190,6 +194,7 @@ internal fun ResultSet.toEvent() = EventRow(
     groupId = getObject("group_id", UUID::class.java),
     seriesId = getObject("series_id", UUID::class.java),
     masterId = getString("master_id"),
+    infoFrom = getString("info_from"),
 )
 
 internal fun ResultSet.toSyncState() = SyncStateRow(

@@ -68,6 +68,9 @@ data class SeriesContent(
             if (ignoreUntil) rule?.copy(until = null) == o.rule?.copy(until = null) else rule == o.rule
 }
 
+/** Die Serie, wie sie in Outlook stehen soll. */
+fun SeriesContent.forOutlook(infoFrom: String?) = copy(title = outlookTitle(title, infoFrom))
+
 /** Gespeicherte Serie einer Person. Ohne [graphId] rechnet der Server die Termine selbst aus. */
 data class SeriesRow(
     val id: UUID,
@@ -76,6 +79,8 @@ data class SeriesRow(
     val graphId: String?,
     val content: SeriesContent,
     val expandedUntil: LocalDate?,
+    /** Kopie nur zur Info: wessen Serie es ist (in Outlook vor dem Titel, in [content] ohne). */
+    val infoFrom: String? = null,
 )
 
 /** Kennung, die alle Kopien eines Serientermins am selben Tag verbindet. */

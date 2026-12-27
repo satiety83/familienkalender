@@ -33,6 +33,7 @@ class SeriesRepo(private val db: Db, private val zone: ZoneId) {
             },
         ),
         expandedUntil = getObject("expanded_until", LocalDate::class.java),
+        infoFrom = getString("info_from"),
     )
 
     suspend fun byId(id: UUID): SeriesRow? = db.tx { c -> c.query("SELECT * FROM series WHERE id = ?", id) { it.toSeries() }.firstOrNull() }
@@ -51,22 +52,22 @@ class SeriesRepo(private val db: Db, private val zone: ZoneId) {
         c.query("SELECT * FROM series WHERE graph_id IS NULL") { it.toSeries() }.filter { personId == null || it.personId == personId }
     }
 
-    suspend fun insert(personId: UUID, groupId: UUID, graphId: String?, s: SeriesContent): SeriesRow = db.tx { c ->
+    suspend fun insert(personId: UUID, groupId: UUID, graphId: String?, s: SeriesContent, infoFrom: String?): SeriesRow = db.tx { c ->
         val id = UUID.randomUUID()
         c.exec("INSERT INTO series (id, person_id, group_id, graph_id, title, start_local, end_local, all_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             id, personId, groupId, graphId, s.title, s.start, s.end, s.allDay)
-        c.store(id, s)
-        SeriesRow(id, personId, groupId, graphId, s, null)
+        c.store(id, s, infoFrom)
+        SeriesRow(id, personId, groupId, graphId, s, null, infoFrom)
     }
 
-    private fun Connection.store(id: UUID, s: SeriesContent) = exec(
+    private fun Connection.store(id: UUID, s: SeriesContent, infoFrom: String?) = exec(
         """UPDATE series SET title = ?, location = ?, notes = ?, start_local = ?, end_local = ?, all_day = ?,
-           freq = ?, every = ?, weekdays = ?, until = ? WHERE id = ?""",
+           freq = ?, every = ?, weekdays = ?, until = ?, info_from = ? WHERE id = ?""",
         s.title, s.location, s.notes, s.start, s.end, s.allDay,
-        s.rule?.freq?.name, s.rule?.interval ?: 1, s.rule?.weekdays.orEmpty().sorted().joinToString(",") { it.value.toString() }, s.rule?.until, id,
+        s.rule?.freq?.name, s.rule?.interval ?: 1, s.rule?.weekdays.orEmpty().sorted().joinToString(",") { it.value.toString() }, s.rule?.until, infoFrom, id,
     )
 
-    suspend fun storeContent(id: UUID, s: SeriesContent) = db.tx { c -> c.store(id, s) }
+    suspend fun storeContent(id: UUID, s: SeriesContent, infoFrom: String?) = db.tx { c -> c.store(id, s, infoFrom) }
 
     /** Rechnet die fehlenden Termine bis [to] aus. Schon ausgerechnete Tage bleiben, wie sie sind (auch gelöschte). */
     suspend fun expand(id: UUID, from: LocalDate, to: LocalDate): Int = db.tx { c ->
@@ -84,11 +85,11 @@ class SeriesRepo(private val db: Db, private val zone: ZoneId) {
             if (day < from || (done != null && day <= done)) continue
             val shift = java.time.Period.ofDays(java.time.temporal.ChronoUnit.DAYS.between(first, day).toInt())
             exec(
-                """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, is_recurring, sync_state, series_id, group_id, rev)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?)""",
+                """INSERT INTO events (id, person_id, title, location, notes, start_at, end_at, all_day, is_recurring, sync_state, series_id, group_id, info_from, rev)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)""",
                 UUID.randomUUID(), s.personId, s.content.title, s.content.location, s.content.notes,
                 s.content.start.plus(shift).atZone(zone).toInstant(), s.content.end.plus(shift).atZone(zone).toInstant(),
-                s.content.allDay, LOCAL, s.id, occurrenceGroup(s.groupId, day), nextRev(),
+                s.content.allDay, LOCAL, s.id, occurrenceGroup(s.groupId, day), s.infoFrom, nextRev(),
             )
             n++
         }
@@ -97,17 +98,17 @@ class SeriesRepo(private val db: Db, private val zone: ZoneId) {
     }
 
     /** Ändert eine selbst ausgerechnete Serie. Einzeln geänderte Termine bleiben, solange Zeit und Wiederholung gleich sind. */
-    suspend fun updateLocal(id: UUID, new: SeriesContent, from: LocalDate, to: LocalDate) = db.tx { c ->
+    suspend fun updateLocal(id: UUID, new: SeriesContent, infoFrom: String?, from: LocalDate, to: LocalDate) = db.tx { c ->
         val old = c.query("SELECT * FROM series WHERE id = ? FOR UPDATE", id) { it.toSeries() }.firstOrNull() ?: throw NotFound("Serie nicht gefunden")
-        c.store(id, new)
+        c.store(id, new, infoFrom)
         if (old.content.sameSchedule(new, ignoreUntil = true)) {
             c.exec(
                 """UPDATE events SET
                    title = CASE WHEN title = ?::text THEN ?::text ELSE title END,
                    location = CASE WHEN location IS NOT DISTINCT FROM ?::text THEN ?::text ELSE location END,
                    notes = CASE WHEN notes IS NOT DISTINCT FROM ?::text THEN ?::text ELSE notes END,
-                   rev = ? WHERE series_id = ?""",
-                old.content.title, new.title, old.content.location, new.location, old.content.notes, new.notes, c.nextRev(), id,
+                   info_from = ?, rev = ? WHERE series_id = ?""",
+                old.content.title, new.title, old.content.location, new.location, old.content.notes, new.notes, infoFrom, c.nextRev(), id,
             )
             val until = new.rule?.until
             if (until != null) {

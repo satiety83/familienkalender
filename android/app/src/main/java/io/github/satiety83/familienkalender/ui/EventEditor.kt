@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -82,6 +83,12 @@ fun EventEditorDialog(
     var title by remember { mutableStateOf(event.title) }
     // Ausgewählte Personen in der Reihenfolge der Personenliste.
     var selected by remember { mutableStateOf(event.members.toSet()) }
+    // Wer davon den Termin nur zur Info bekommt. Mindestens eine Person ist immer dabei.
+    var informed by remember { mutableStateOf(event.infoIds.orEmpty().toSet()) }
+    fun choose(ids: Set<String>) {
+        selected = ids
+        informed = informed.intersect(ids).takeIf { it.size < ids.size }.orEmpty()
+    }
     var allDay by remember { mutableStateOf(event.allDay) }
     var startDate by remember { mutableStateOf(s0.toLocalDate()) }
     var startTime by remember { mutableStateOf(s0.toLocalTime().withSecond(0).withNano(0)) }
@@ -110,8 +117,9 @@ fun EventEditorDialog(
         }
         val ids = persons.mapNotNull { it.id }.filter { it in selected }.ifEmpty { selected.toList() }
         return event.copy(
-            personId = ids.first(),
+            personId = ids.firstOrNull { it !in informed } ?: ids.first(),
             personIds = ids,
+            infoIds = ids.filter { it in informed },
             title = title.trim(),
             allDay = allDay,
             start = s.toInstant().toString(),
@@ -154,7 +162,7 @@ fun EventEditorDialog(
                         FilterChip(
                             selected = selected.containsAll(allIds),
                             onClick = {
-                                selected = if (selected.containsAll(allIds)) setOf(event.members.first()) else allIds
+                                choose(if (selected.containsAll(allIds)) setOf(event.members.first()) else allIds)
                             },
                             label = { Text("Alle") },
                         )
@@ -165,9 +173,8 @@ fun EventEditorDialog(
                             selected = id in selected,
                             // Mindestens eine Person bleibt ausgewählt.
                             onClick = {
-                                selected = if (id !in selected) selected + id
-                                else if (selected.size > 1) selected - id
-                                else selected
+                                if (id !in selected) choose(selected + id)
+                                else if (selected.size > 1) choose(selected - id)
                             },
                             label = { Text(p.name) },
                             leadingIcon = { PersonDot(p.color.toColor()) },
@@ -175,8 +182,27 @@ fun EventEditorDialog(
                     }
                 }
                 if (selected.size > 1) {
+                    val chosen = persons.filter { it.id in selected }
+                    for (p in chosen) {
+                        val id = p.id ?: continue
+                        val info = id in informed
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PersonDot(p.color.toColor())
+                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            FilterChip(selected = !info, onClick = { informed = informed - id }, label = { Text("dabei") })
+                            FilterChip(
+                                selected = info,
+                                enabled = info || informed.size < chosen.size - 1,
+                                onClick = { informed = informed + id },
+                                label = { Text("nur zur Info") },
+                            )
+                        }
+                    }
+                    val going = chosen.filter { it.id !in informed }.map { it.name }
                     Text(
-                        "Jede Person mit Microsoft-365-Adresse bekommt den Termin in ihren Outlook-Kalender.",
+                        "Jede Person mit Microsoft-365-Adresse bekommt den Termin in ihren Outlook-Kalender." +
+                            if (informed.isEmpty()) "" else " Bei „nur zur Info“ steht dort davor, wessen Termin es ist: " +
+                                "„${joinNames(going)}: ${title.trim().ifEmpty { "Titel" }}“.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -300,6 +326,10 @@ fun EventEditorDialog(
         )
     }
 }
+
+/** „Papa“, „Papa & Mama“, „Papa, Mama & Emma“ (so schreibt es auch der Server vor den Titel). */
+private fun joinNames(names: List<String>): String =
+    if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString(", ") + " & " + names.last()
 
 @Composable
 private fun DateTimeRow(label: String, date: LocalDate, time: LocalTime?, onDate: () -> Unit, onTime: () -> Unit) {

@@ -50,13 +50,14 @@ class SeriesService(
 
     // ---------- Aktionen ----------
 
-    suspend fun create(persons: List<PersonRow>, input: SeriesContent) {
+    suspend fun create(persons: List<PersonRow>, info: Set<UUID>, input: SeriesContent) {
         val s = input.normalized()
         val group = UUID.randomUUID()
+        val labels = infoLabels(persons, info)
         val done = mutableListOf<Member>()
         try {
             // Outlook zuerst: Lehnt es ab, ist noch nichts gespeichert.
-            for (p in persons.sortedBy { it.email == null }) done += add(p, group, s)
+            for (p in persons.sortedBy { it.email == null }) done += add(p, group, s, labels[p.id])
         } catch (e: Exception) {
             done.forEach { m -> runCatching { remove(m) }.onFailure { log.warn("Angefangene Serie nicht entfernt: {}", it.message) } }
             throw e
@@ -72,6 +73,7 @@ class SeriesService(
             id = ev.id.toString(),
             personId = ev.personId.toString(),
             personIds = members.map { it.person.id.toString() },
+            infoIds = members.filter { it.row?.infoFrom != null }.map { it.person.id.toString() },
             title = c.title,
             start = c.start.atZone(cfg.familyZone).toInstant().toString(),
             end = c.end.atZone(cfg.familyZone).toInstant().toString(),
@@ -84,7 +86,8 @@ class SeriesService(
         )
     }
 
-    suspend fun update(eventId: UUID, persons: List<PersonRow>, input: SeriesContent) {
+    /** [info] = null: wer nur informiert wird, bleibt gleich. */
+    suspend fun update(eventId: UUID, persons: List<PersonRow>, info: Set<UUID>?, input: SeriesContent) {
         val (ev, members) = resolve(eventId)
         val old = current(members.first { it.person.id == ev.personId })
         if (input.rule == null) {
@@ -96,12 +99,13 @@ class SeriesService(
         val s = input.normalized()
         val group = members.firstNotNullOfOrNull { it.row?.groupId } ?: UUID.randomUUID()
         val target = persons.map { it.id }.toSet()
+        val labels = infoLabels(persons, info ?: members.filter { it.row?.infoFrom != null }.map { it.person.id }.toSet())
         for (m in members.filter { it.person.id in target }) {
             // Eine Serie aus Outlook gehört ab jetzt zu einer gemeinsamen Serie.
-            val row = m.row ?: if (persons.size > 1) series.insert(m.person.id, group, m.masterId, s) else null
-            change(Member(m.person, row, m.masterId), group, s)
+            val row = m.row ?: if (persons.size > 1) series.insert(m.person.id, group, m.masterId, s, labels[m.person.id]) else null
+            change(Member(m.person, row, m.masterId), group, s, labels[m.person.id])
         }
-        for (p in persons.filter { p -> members.none { it.person.id == p.id } }) add(p, group, s)
+        for (p in persons.filter { p -> members.none { it.person.id == p.id } }) add(p, group, s, labels[p.id])
         for (m in members.filter { it.person.id !in target }) remove(m)
         sync.requestSync()
     }
@@ -135,8 +139,10 @@ class SeriesService(
     }
 
     private suspend fun current(m: Member): SeriesContent =
-        if (m.masterId == null) m.row!!.content else fromOutlook(m) ?: throw NotFound("Die Serie gibt es in Outlook nicht mehr")
+        if (m.masterId == null) m.row!!.content
+        else fromOutlook(m)?.let { it.copy(title = appTitle(it.title, m.row?.infoFrom)) } ?: throw NotFound("Die Serie gibt es in Outlook nicht mehr")
 
+    /** Die Serie, wie sie in Outlook steht (bei Kopien zur Info mit dem Namen im Titel). */
     private suspend fun fromOutlook(m: Member): SeriesContent? {
         val master = outlook().getEvent(m.person.email ?: return null, m.masterId!!) ?: return null
         return sync.parseGraphEvent(master)?.toSeriesContent(master, cfg.familyZone)
@@ -144,22 +150,22 @@ class SeriesService(
 
     private fun outlook() = graph ?: throw BadRequest("Microsoft 365 ist auf dem Server nicht eingerichtet")
 
-    private suspend fun add(p: PersonRow, group: UUID, s: SeriesContent): Member {
+    private suspend fun add(p: PersonRow, group: UUID, s: SeriesContent, infoFrom: String?): Member {
         val user = p.email
         if (user == null || graph == null) {
-            val row = series.insert(p.id, group, null, s)
+            val row = series.insert(p.id, group, null, s, infoFrom)
             series.expand(row.id, earliest(), horizon())
             return Member(p, row, null)
         }
-        val (id, _) = graph.createEvent(user, s.toGraph(cfg.graphTimeZone))
-        val row = series.insert(p.id, group, id, s)
+        val (id, _) = graph.createEvent(user, s.forOutlook(infoFrom).toGraph(cfg.graphTimeZone))
+        val row = series.insert(p.id, group, id, s, infoFrom)
         showNow(p, id)
         return Member(p, row, id)
     }
 
-    private suspend fun change(m: Member, group: UUID, s: SeriesContent) {
+    private suspend fun change(m: Member, group: UUID, s: SeriesContent, infoFrom: String?) {
         if (m.masterId == null) {
-            series.updateLocal(m.row!!.id, s, earliest(), horizon())
+            series.updateLocal(m.row!!.id, s, infoFrom, earliest(), horizon())
             return
         }
         val old = fromOutlook(m)
@@ -167,14 +173,14 @@ class SeriesService(
             // In Outlook inzwischen gelöscht, die Person soll die Serie aber haben.
             if (s.rule == null) throw NotFound("Die Serie gibt es in Outlook nicht mehr")
             remove(m)
-            add(m.person, group, s)
+            add(m.person, group, s, infoFrom)
             return
         }
-        val body = s.toGraph(cfg.graphTimeZone, old)
+        val body = s.forOutlook(infoFrom).toGraph(cfg.graphTimeZone, old)
         if (body.isNotEmpty() && !outlook().updateEvent(m.person.email!!, m.masterId, body).found) {
             throw NotFound("Die Serie gibt es in Outlook nicht mehr")
         }
-        m.row?.let { series.storeContent(it.id, s) }
+        m.row?.let { series.storeContent(it.id, s, infoFrom) }
         showNow(m.person, m.masterId)
     }
 
@@ -201,7 +207,7 @@ class SeriesService(
         val g = graph ?: return
         val user = p.email ?: return
         for (row in series.local(p.id)) {
-            val (id, _) = g.createEvent(user, row.content.toGraph(cfg.graphTimeZone))
+            val (id, _) = g.createEvent(user, row.content.forOutlook(row.infoFrom).toGraph(cfg.graphTimeZone))
             series.moveToOutlook(row.id, id)
             showNow(p, id)
         }

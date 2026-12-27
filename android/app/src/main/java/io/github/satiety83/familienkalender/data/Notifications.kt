@@ -218,11 +218,11 @@ object Notifications {
     }
 
     /**
-     * Gemeldet wird, was mindestens eine ausgewählte Person hat. Ist die angemeldete Person selbst dabei,
-     * erinnert schon ihr Outlook; dann nur auf Wunsch.
+     * Gemeldet wird, was mindestens eine ausgewählte Person hat. Hat die angemeldete Person den Termin selbst im
+     * Kalender (auch nur zur Info), erinnert schon ihr Outlook; dann nur auf Wunsch.
      */
     private fun isWanted(c: DayCard, s: NotifySettings, me: String?): Boolean =
-        if (me != null && me in c.personIds) s.includeOwn else c.personIds.any { it !in s.mutedPersons }
+        if (me != null && (me in c.personIds || c.events.any { me in it.infoIds.orEmpty() })) s.includeOwn else c.personIds.any { it !in s.mutedPersons }
 
     /** null = keine Erinnerung (ganztägige Termine stehen im Tagesüberblick, außer bei „am Abend vorher“). */
     private fun triggerFor(e: Event, start: ZonedDateTime, lead: Int): Instant? = when {

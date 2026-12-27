@@ -49,7 +49,7 @@ Der Server läuft dann auf `http://localhost:8095`. Im Android-Emulator erreichs
 - Personen mit Farbe, optional mit Microsoft-365-Adresse
 - Termine anlegen, ändern, löschen, ganztägig oder über mehrere Tage
 - Beidseitiger Abgleich mit dem Outlook-Standardkalender jeder Person (Delta-Abfragen)
-- Termine für mehrere Personen oder „Alle“: jede Person bekommt eine eigene Kopie in ihrem Outlook-Kalender; Ändern und Löschen in der App wirkt auf alle Kopien
+- Termine für mehrere Personen oder „Alle“: jede Person bekommt eine eigene Kopie in ihrem Outlook-Kalender; Ändern und Löschen in der App wirkt auf alle Kopien. Wer nur informiert werden soll („nur zur Info“), sieht in Outlook davor, wessen Termin es ist („Papa: Squash“)
 - Tablet: Wochenansicht, Tagesansicht mit einer Spalte pro Person, Liste, große Uhr, Wandmodus
 - Handy: Liste und Tagesansicht
 - Andere Kalender des Geräts (z. B. Dienstkalender) mit anzeigen: nur lesen, nur auf diesem Gerät, nichts davon geht an den Server

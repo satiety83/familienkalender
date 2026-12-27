@@ -44,6 +44,8 @@ data class Event(
     val groupId: String? = null,
     /** Alle Personen des Termins (beim Speichern: für wen). Leer = nur [personId]. */
     val personIds: List<String> = emptyList(),
+    /** Personen aus [personIds], die den Termin nur zur Info bekommen (in ihrem Outlook steht der Name davor). */
+    val infoIds: List<String>? = null,
     /** Beim Anlegen/Ändern: macht aus dem Termin eine Serie. Gelesen nur bei der ganzen Serie. */
     val recurrence: Recurrence? = null,
     /** Wiederholung wurde in Outlook festgelegt und lässt sich hier nicht darstellen. */

@@ -603,7 +603,8 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 /**
  * Fasst die Kopien eines Termins für mehrere Personen zu einer Karte zusammen. Wurde eine Kopie in Outlook
  * geändert (anderer Titel oder andere Zeit), bleibt sie eine eigene Karte. Jede Karte kennt aber alle
- * Personen der Gruppe, damit Bearbeiten in der App für alle gilt.
+ * Personen der Gruppe, damit Bearbeiten in der App für alle gilt. Wer den Termin nur zur Info hat, erscheint
+ * nicht auf der Karte.
  */
 internal fun mergeGroups(events: List<Event>, persons: List<Person>): List<Event> {
     val order = persons.mapIndexed { i, p -> p.id to i }.toMap()
@@ -617,11 +618,14 @@ internal fun mergeGroups(events: List<Event>, persons: List<Person>): List<Event
         val rows = byGroup.getValue(g)
         // Suchtreffer kennen alle Personen der Gruppe, auch wenn deren Kopie kein Treffer ist.
         val all = rows.flatMap { it.personIds + it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
+        val info = rows.flatMap { it.infoIds.orEmpty() }.distinct()
         rows.groupBy { listOf(it.title, it.start, it.end, it.allDay, it.location) }.values.forEach { same ->
-            val shown = same.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
-            val first = same.minByOrNull { order[it.personId] ?: Int.MAX_VALUE }!!
+            val going = same.filter { it.personId !in info }.ifEmpty { same }
+            val shown = going.map { it.personId }.distinct().sortedBy { order[it] ?: Int.MAX_VALUE }
+            val first = going.minByOrNull { order[it.personId] ?: Int.MAX_VALUE }!!
             out += first.copy(
                 personIds = all,
+                infoIds = info,
                 shownFor = shown,
                 syncState = same.firstOrNull { it.pending }?.syncState ?: first.syncState,
             )

@@ -34,6 +34,11 @@ data class EventDto(
     val groupId: String? = null,
     /** Beim Anlegen/Ändern: alle Personen des Termins. Leer = nur [personId]. */
     val personIds: List<String> = emptyList(),
+    /**
+     * Personen aus [personIds], die den Termin nur zur Info bekommen: In ihrem Outlook steht vor dem Titel, wessen
+     * Termin es ist. Beim Ändern heißt null: bleibt wie bisher (ältere App). In der Terminliste nur für [personId].
+     */
+    val infoIds: List<String>? = null,
     /** Wiederholung: beim Anlegen/Ändern macht sie aus dem Termin eine Serie; gelesen nur unter /series. */
     val recurrence: RecurrenceDto? = null,
     /** Die Wiederholung wurde in Outlook festgelegt und lässt sich in der App nicht darstellen. */
@@ -151,6 +156,8 @@ data class EventRow(
     val seriesId: UUID? = null,
     /** Outlook-Kennung der Serie, zu der der Termin gehört. */
     val masterId: String? = null,
+    /** Kopie nur zur Info: wessen Termin es ist. Steht in Outlook vor dem Titel, [title] ist ohne. */
+    val infoFrom: String? = null,
 ) {
     fun toDto() = EventDto(
         id = id.toString(),
@@ -164,8 +171,24 @@ data class EventRow(
         recurring = recurring,
         syncState = syncState,
         groupId = groupId?.toString(),
+        infoIds = if (infoFrom != null) listOf(personId.toString()) else null,
     )
 }
+
+/** Wer den Termin nur zur Info bekommt, mit den Namen derer, die dabei sind. Ist niemand dabei, gilt er für alle. */
+fun infoLabels(persons: List<PersonRow>, info: Set<UUID>): Map<UUID, String> {
+    val names = persons.filter { it.id !in info }.map { it.name }
+    if (names.isEmpty()) return emptyMap()
+    val label = if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " & " + names.last()
+    return persons.filter { it.id in info }.associate { it.id to label }
+}
+
+/** Titel für Outlook, bei Kopien zur Info mit dem Namen davor („Frank: Squash“). */
+fun outlookTitle(title: String, infoFrom: String?): String = if (infoFrom == null) title else "$infoFrom: $title".take(255)
+
+/** Titel aus Outlook wieder ohne den Namen davor. */
+fun appTitle(subject: String, infoFrom: String?): String =
+    if (infoFrom == null) subject else subject.removePrefix("$infoFrom: ").ifBlank { subject }
 
 /** Geprüfte Eingabe für einen Termin. */
 data class EventInput(

@@ -38,7 +38,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
-const val VERSION = "0.7.0"
+const val VERSION = "0.8.0"
 
 private val log = LoggerFactory.getLogger("Familienkalender")
 
@@ -180,11 +180,12 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: Serie
                 post("/events") {
                     val dto = call.receive<EventDto>()
                     val persons = dto.persons(repo)
+                    val info = dto.infoSet().orEmpty()
                     if (dto.recurrence != null) {
-                        series.create(persons, dto.toSeries(cfg))
+                        series.create(persons, info, dto.toSeries(cfg))
                         call.respond(HttpStatusCode.Created, dto)
                     } else {
-                        val created = repo.createEvent(persons, dto.toInput(cfg))
+                        val created = repo.createEvent(persons, info, dto.toInput(cfg))
                         sync.requestSync()
                         call.respond(HttpStatusCode.Created, created.toDto())
                     }
@@ -197,12 +198,12 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: Serie
                         // Aus dem einzelnen Termin wird eine Serie.
                         val old = repo.getEvent(id) ?: throw NotFound("Termin nicht gefunden")
                         if (old.recurring) throw BadRequest("Der Termin gehört schon zu einer Serie")
-                        series.create(persons, dto.toSeries(cfg))
+                        series.create(persons, dto.infoSet() ?: repo.infoPersons(id), dto.toSeries(cfg))
                         repo.deleteEvent(id)
                         sync.requestSync()
                         call.respond(dto)
                     } else {
-                        val updated = repo.updateEvent(id, persons, dto.toInput(cfg))
+                        val updated = repo.updateEvent(id, persons, dto.infoSet(), dto.toInput(cfg))
                         sync.requestSync()
                         call.respond(updated.toDto())
                     }
@@ -211,7 +212,7 @@ fun Application.module(cfg: Config, repo: Repo, sync: SyncService, series: Serie
                 get("/events/{id}/series") { call.respond(series.load(call.uuidParam())) }
                 put("/events/{id}/series") {
                     val dto = call.receive<EventDto>()
-                    series.update(call.uuidParam(), dto.persons(repo), dto.toSeries(cfg))
+                    series.update(call.uuidParam(), dto.persons(repo), dto.infoSet(), dto.toSeries(cfg))
                     call.respond(HttpStatusCode.NoContent)
                 }
                 delete("/events/{id}/series") {
@@ -296,6 +297,9 @@ internal fun familyCodeMatches(given: String, expected: String): Boolean {
     val decoded = runCatching { java.net.URLDecoder.decode(given.trim(), Charsets.UTF_8) }.getOrNull() ?: return false
     return MessageDigest.isEqual(decoded.toByteArray(Charsets.UTF_8), exp)
 }
+
+/** Wer den Termin nur zur Info bekommt; null = nicht angegeben (ältere App), dann bleibt es wie bisher. */
+private fun EventDto.infoSet(): Set<UUID>? = infoIds?.map { it.toUuid() }?.toSet()
 
 /** Alle Personen des Termins (personIds, sonst personId), geprüft und ohne Doppelte. */
 private suspend fun EventDto.persons(repo: Repo): List<PersonRow> {

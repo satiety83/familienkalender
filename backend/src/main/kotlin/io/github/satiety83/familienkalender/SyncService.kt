@@ -144,7 +144,7 @@ class SyncService(
     private val localFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
     private fun toGraph(e: EventRow, includeBody: Boolean): JsonObject = buildJsonObject {
-        put("subject", e.title)
+        put("subject", outlookTitle(e.title, e.infoFrom))
         putJsonObject("location") { put("displayName", e.location ?: "") }
         put("isAllDay", e.allDay)
         if (includeBody) {
